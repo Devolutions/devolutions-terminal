@@ -140,6 +140,13 @@ public static class TerminalBufferExport
         return start is null || end is null ? null : new BufferRange(start.Value, end.Value);
     }
 
+    /// <summary>Returns the text of one buffer row, skipping wide-glyph continuation cells.</summary>
+    public static string GetLineText(IReadOnlyList<Cell> cells)
+    {
+        ArgumentNullException.ThrowIfNull(cells);
+        return LineText(cells);
+    }
+
     private static string LineText(IReadOnlyList<Cell> cells)
     {
         var output = new StringBuilder();

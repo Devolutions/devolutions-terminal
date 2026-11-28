@@ -1,0 +1,7 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Devolutions.Terminal.Core/Devolutions.Terminal.Core.csproj" />
+    <Project Path="src/Devolutions.Terminal.NetWasm/Devolutions.Terminal.NetWasm.csproj" />
+    <Project Path="src/Devolutions.Terminal.NetWasm.Js/Devolutions.Terminal.NetWasm.Js.csproj" />
+  </Folder>
+</Solution>

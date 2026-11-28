@@ -23,6 +23,10 @@ dotnet test Devolutions.Terminal.slnx -c Release
 Warnings are treated as errors for production projects; keep NativeAOT
 publish green.
 
+`Devolutions.Terminal.Core` is also compiled to WebAssembly with NetWasm
+(`scripts/Test-NetWasm.ps1`, [docs/netwasm.md](docs/netwasm.md)); keep it free
+of threads, `Process`, and reflection-based serialization.
+
 ## Scripting language preference
 
 Prefer **PowerShell 7 (`pwsh`)** for new automation and CI scripts, over Bash

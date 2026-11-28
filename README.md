@@ -130,6 +130,8 @@ Devolutions.Terminal.Ise   Imported Iseberg engine, editor and embedded workbenc
 Devolutions.Terminal       Desktop executable and composition root
 Devolutions.Terminal.Browser      Avalonia WebAssembly host (in-process dt-wasm shell)
 Devolutions.Terminal.Browser.Host Loopback server for profile tabs and a real PTY
+Devolutions.Terminal.NetWasm      VT engine as a NetWasm WASI 0.3 command (dt-vt)
+Devolutions.Terminal.NetWasm.Js   VT engine as a NetWasm JavaScript module
 ```
 
 The measured remaining parity contract is in
@@ -142,6 +144,7 @@ Advanced VT protocols are documented in
 [docs/advanced-vt-protocols.md](docs/advanced-vt-protocols.md).
 Azure Cloud Shell is documented in [docs/azure-cloud-shell.md](docs/azure-cloud-shell.md).
 The browser WASM host is documented in [docs/browser.md](docs/browser.md).
+The NetWasm builds of the VT engine are documented in [docs/netwasm.md](docs/netwasm.md).
 Headless terminal automation for CLI and MCP agents is documented in
 [docs/headless-automation.md](docs/headless-automation.md).
 Build and release gates are documented in [docs/release.md](docs/release.md).
