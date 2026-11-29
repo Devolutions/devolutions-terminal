@@ -22,6 +22,13 @@ as a tab on `/pty/{id}` (`ws` on this HTTP host, `wss` when the page is HTTPS).
 The browser never supplies a command line, and the host does not send one back.
 Elevated profiles are listed and refused.
 
+NetWasm builds of the VT engine (no workload: the SDK and its pinned Node.js
+restore from NuGet; see [docs/netwasm.md](docs/netwasm.md)):
+
+```powershell
+scripts/Test-NetWasm.ps1
+```
+
 Warnings are errors. Keep the default NativeAOT desktop publish green.
 Iseberg is enabled by default; its engine and regression suite require separately
 installed PowerShell 7.4.6+ within 7.4.x, 7.5.x or 7.6.x with its bundled runtime.

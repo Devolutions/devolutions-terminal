@@ -1,0 +1,4 @@
+{"version": 2, "width": 12, "height": 3, "title": "fixture"}
+[0.1, "o", "rec\u001b[1mord\u001b[0m\r\n"]
+[0.2, "i", "ignored input"]
+[0.3, "o", "line2"]

@@ -1,0 +1,17 @@
+<Project Sdk="NetWasm.Sdk/0.15.2">
+  <PropertyGroup>
+    <OutputType>JsModule</OutputType>
+    <NetWasmJavaScriptHosts>page;node</NetWasmJavaScriptHosts>
+    <TargetFramework>net10.0-netwasm</TargetFramework>
+    <AssemblyName>dt-vt-module</AssemblyName>
+    <RootNamespace>Devolutions.Terminal.NetWasm</RootNamespace>
+    <Description>Devolutions Terminal VT engine as a NetWasm JavaScript module.</Description>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\Devolutions.Terminal.NetWasm\TerminalSnapshotJson.cs" Link="TerminalSnapshotJson.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Devolutions.Terminal.Core\Devolutions.Terminal.Core.csproj" />
+  </ItemGroup>
+</Project>

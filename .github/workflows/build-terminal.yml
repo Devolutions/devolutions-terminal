@@ -1810,3 +1810,26 @@ jobs:
           name: DevolutionsTerminal-browser-wasm
           path: artifacts/browser-wasm/wwwroot
           if-no-files-found: error
+
+  netwasm:
+    name: NetWasm VT engine build and tests
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Publish and test dt-vt and dt-vt-module
+        shell: pwsh
+        run: ./scripts/Test-NetWasm.ps1
+
+      - name: Upload NetWasm builds
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: DevolutionsTerminal-netwasm
+          path: artifacts/netwasm
+          if-no-files-found: error
