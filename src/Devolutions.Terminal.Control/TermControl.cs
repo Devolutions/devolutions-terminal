@@ -69,10 +69,17 @@ public sealed class TermControl : Avalonia.Controls.Control
     private readonly HashSet<(Key Key, PhysicalKey PhysicalKey)> _pressedKeys = [];
     private string? _pendingEncodedTextInput;
     private bool _suppressEncodedKeyTextInput;
+    private (Key Key, KeyModifiers Modifiers, PhysicalKey PhysicalKey, TerminalKeyEventType EventType)? _win32KeyAwaitingText;
     private bool _suppressOptionTextInput;
     private TerminalCompositionOverlay? _composition;
     private readonly TerminalTextInputMethodClient _textInputMethodClient;
     private Point? _touchPoint;
+    private bool _touchSelecting;
+    private readonly DispatcherTimer _touchHoldTimer;
+    private const double TouchSlop = 12;
+
+    /// <summary>The finger has scrolled since it touched down: lifting it is then no tap.</summary>
+    private bool _touchScrolled;
     private string _accessibleName = "Terminal";
     private int _pressedMouseButton = -1;
     private long _selectionCoordinateVersion;
@@ -164,6 +171,18 @@ public sealed class TermControl : Avalonia.Controls.Control
 
         _ptyResizeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(32) };
         _ptyResizeTimer.Tick += (_, _) => FlushPtyResize();
+        _touchHoldTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(450) };
+        _touchHoldTimer.Tick += (_, _) =>
+        {
+            if (_touchPoint is { } held && !_touchScrolled)
+            {
+                TouchHold(held);
+            }
+            else
+            {
+                _touchHoldTimer.Stop();
+            }
+        };
         _blinkTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(530) };
         _blinkTimer.Tick += (_, _) =>
         {
@@ -198,7 +217,11 @@ public sealed class TermControl : Avalonia.Controls.Control
             // chunk, and each drain fires listener fan-out + InvalidateVisual.
             // Collapse queued invalidations into a single trailing drain (the
             // winterm-ghostty lesson: per-chunk UI work was the whole throughput
-            // gap). A drain re-queues itself if more output arrived mid-drain.
+            // gap). Output that arrives mid-drain queues the next drain.
+            //
+            // Input priority, not Render: Avalonia runs every job above Input before
+            // it reads window messages, so under a sustained flood a Render-priority
+            // drain is always ahead of the keyboard and Ctrl+C never gets through.
             Interlocked.Increment(ref _invalidationPosts);
             if (Dispatcher.UIThread.CheckAccess())
             {
@@ -206,7 +229,7 @@ public sealed class TermControl : Avalonia.Controls.Control
             }
             else if (Interlocked.Exchange(ref _invalidationPending, 1) == 0)
             {
-                Dispatcher.UIThread.Post(DrainEngineInvalidation, DispatcherPriority.Render);
+                Dispatcher.UIThread.Post(DrainEngineInvalidation, DispatcherPriority.Input);
             }
         };
         Engine.TitleChanged += (_, title) =>
@@ -220,7 +243,7 @@ public sealed class TermControl : Avalonia.Controls.Control
                 Dispatcher.UIThread.Post(() => TitleChanged?.Invoke(this, title));
             }
         };
-        Engine.ResponseReady += (_, data) => TryWriteInput(data);
+        Engine.ResponseReady += (_, data) => TryWriteInput(data, response: true);
         Engine.ProgramStatusChanged += (_, snapshot) =>
         {
             lock (_outputLock)
@@ -695,7 +718,7 @@ public sealed class TermControl : Avalonia.Controls.Control
 
     private bool TryWriteInput(string input) => TryWriteInput(Encoding.UTF8.GetBytes(input));
 
-    private bool TryWriteInput(ReadOnlySpan<byte> input)
+    private bool TryWriteInput(ReadOnlySpan<byte> input, bool response = false)
     {
         if (_connection is null)
         {
@@ -704,7 +727,15 @@ public sealed class TermControl : Avalonia.Controls.Control
 
         try
         {
-            _connection.Write(input);
+            if (response)
+            {
+                _connection.WriteResponse(input);
+            }
+            else
+            {
+                _connection.Write(input);
+            }
+
             return true;
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or ObjectDisposedException)
@@ -2004,6 +2035,65 @@ public sealed class TermControl : Avalonia.Controls.Control
             overlays,
             padding: (float)_padding.Left,
             drawCursor: Engine.CursorVisible && (_cursorOn || !IsFocused)));
+
+        if (_magnifierAt is { } at && MagnifierLens(at) is { } lens)
+        {
+            // The same frame again, scaled about the finger into the lens: what the finger covers, readable.
+            var round = new RoundedRect(lens, 8);
+            using (context.PushClip(round))
+            using (context.PushTransform(
+                       Matrix.CreateTranslation(-at.X, -at.Y) *
+                       Matrix.CreateScale(MagnifierScale, MagnifierScale) *
+                       Matrix.CreateTranslation(lens.Center.X, lens.Center.Y)))
+            {
+                context.Custom(new TerminalSkiaDrawOperation(
+                    new Rect(Bounds.Size),
+                    _renderer,
+                    frame,
+                    overlays,
+                    padding: (float)_padding.Left,
+                    drawCursor: false));
+            }
+
+            context.DrawRectangle(null, MagnifierPen, round);
+        }
+    }
+
+    private const double MagnifierScale = 1.5;
+    private static readonly Pen MagnifierPen = new(new SolidColorBrush(Color.FromArgb(170, 128, 128, 128)), 1.5);
+    private Point? _magnifierAt;
+
+    /// <summary>Where a finger selecting text is, for the magnifier; null when none is.</summary>
+    internal Point? MagnifierAt => _magnifierAt;
+
+    /// <summary>
+    /// The magnifier's place: a few lines tall, centred over the finger and above it, clear of it, or below
+    /// it when there is no room above; inside the control either way.
+    /// </summary>
+    internal Rect? MagnifierLens(Point at)
+    {
+        var width = Math.Min(Bounds.Width - 16, Math.Max(_cellWidth * 14, 160));
+        var height = Math.Max(_cellHeight, 8) * 2.4 * MagnifierScale;
+        if (width < 40 || height > Bounds.Height / 2)
+        {
+            return null;
+        }
+
+        const double gap = 56;
+        var x = Math.Clamp(at.X - (width / 2), 8, Bounds.Width - width - 8);
+        var y = at.Y - gap - height;
+        if (y < 8)
+        {
+            y = Math.Min(at.Y + gap, Bounds.Height - height - 8);
+        }
+
+        return new Rect(x, y, width, height);
+    }
+
+    private void MoveMagnifier(Point? at)
+    {
+        _magnifierAt = at;
+        InvalidateVisual();
     }
 
     public void SetSearchHighlights(IReadOnlyList<TerminalCellRange> highlights)
@@ -2020,6 +2110,13 @@ public sealed class TermControl : Avalonia.Controls.Control
     protected override void OnKeyDown(KeyEventArgs e)
     {
         if (HandleMarkModeKey(e))
+        {
+            e.Handled = true;
+            base.OnKeyDown(e);
+            return;
+        }
+
+        if (ImeKeyDown(e.Key, e.KeyModifiers))
         {
             e.Handled = true;
             base.OnKeyDown(e);
@@ -2077,7 +2174,7 @@ public sealed class TermControl : Avalonia.Controls.Control
             key,
             modifiers,
             physicalKey,
-            keySymbol,
+            KeyMapper.NormalizeAltLetterSymbol(key, modifiers, keySymbol),
             mode,
             TerminalKeyEventType.Release);
         if (vt is not null)
@@ -2088,8 +2185,74 @@ public sealed class TermControl : Avalonia.Controls.Control
         return vt;
     }
 
+    /// <summary>
+    /// A key, as the keyboard's record of what it typed sees it: a forward delete over what the keyboard
+    /// selected is that edit (true: nothing else to send), a backspace takes the last character off the
+    /// record, and any other key starts the record again.
+    /// </summary>
+    internal bool ImeKeyDown(Key key, KeyModifiers modifiers)
+    {
+        if (modifiers == KeyModifiers.None && key == Key.Delete && _textInputMethodClient.DeletingSelection())
+        {
+            return true;
+        }
+
+        if (modifiers == KeyModifiers.None && key == Key.Back)
+        {
+            _textInputMethodClient.Backspaced();
+        }
+        else
+        {
+            _textInputMethodClient.Forget();
+        }
+
+        return false;
+    }
+
+    /// <summary>Text from the keyboard: typed in place of what the keyboard selected, when it keeps a record.</summary>
+    internal bool ImeTextInput(string? text)
+    {
+        if (string.IsNullOrEmpty(text) ||
+            text is "\r" or "\n" or "\t" ||
+            _suppressOptionTextInput ||
+            _suppressEncodedKeyTextInput ||
+            string.Equals(_pendingEncodedTextInput, text, StringComparison.Ordinal))
+        {
+            // A key already sent this, or it is no text: the key path has it.
+            _textInputMethodClient.Forget();
+            return false;
+        }
+
+        return _textInputMethodClient.Typing(text);
+    }
+
+    /// <summary>An edit the keyboard made: backspaces, then text, each encoded as the program asked.</summary>
+    internal void SendImeEdit(int backspaces, string text)
+    {
+        var mode = Engine.InputMode;
+        for (var i = 0; i < backspaces; i++)
+        {
+            ProcessKeyDownInput(Key.Back, KeyModifiers.None, PhysicalKey.Backspace, null, mode);
+            ProcessKeyUpInput(Key.Back, KeyModifiers.None, PhysicalKey.Backspace, null, mode);
+        }
+
+        if (text.Length > 0)
+        {
+            ProcessTextInput(text, mode);
+        }
+    }
+
+    internal TerminalTextInputMethodClient TextInputClient => _textInputMethodClient;
+
     protected override void OnTextInput(TextInputEventArgs e)
     {
+        if (ImeTextInput(e.Text))
+        {
+            e.Handled = true;
+            base.OnTextInput(e);
+            return;
+        }
+
         if (ProcessTextInput(e.Text, Engine.InputMode) is not null)
         {
             e.Handled = true;
@@ -2110,6 +2273,23 @@ public sealed class TermControl : Avalonia.Controls.Control
                            mode.KittyFlags == KittyKeyboardFlags.None &&
                            !mode.Win32InputMode;
         keySymbol = KeyMapper.NormalizeOptionAsMetaSymbol(key, modifiers, keySymbol, optionAsMeta);
+        keySymbol = KeyMapper.NormalizeAltLetterSymbol(key, modifiers, keySymbol);
+        if (AwaitsTextInWin32Mode(key, modifiers, keySymbol, mode))
+        {
+            // Win32 input mode: a key that types text is sent when its text arrives
+            // (ProcessTextInput), with that text as its character. A dead key types
+            // nothing by itself: Windows composes it with the next key ("~" then "a"
+            // give "ã"), so sending its accent here would type "~a".
+            _win32KeyAwaitingText = (
+                key,
+                modifiers,
+                physicalKey,
+                _pressedKeys.Contains((key, physicalKey))
+                    ? TerminalKeyEventType.Repeat
+                    : TerminalKeyEventType.Press);
+            return null;
+        }
+
         var eventType = _pressedKeys.Add((key, physicalKey))
             ? TerminalKeyEventType.Press
             : TerminalKeyEventType.Repeat;
@@ -2174,9 +2354,19 @@ public sealed class TermControl : Avalonia.Controls.Control
 
         var pending = _pendingEncodedTextInput;
         _pendingEncodedTextInput = null;
+        var awaitingKey = _win32KeyAwaitingText;
+        _win32KeyAwaitingText = null;
         if (string.Equals(pending, text, StringComparison.Ordinal))
         {
             return null;
+        }
+
+        if (mode.Win32InputMode && mode.KittyFlags == KittyKeyboardFlags.None)
+        {
+            var encoded = EncodeWin32Text(text, awaitingKey, mode);
+            TryWriteInput(encoded);
+            SetScrollOffset(0);
+            return encoded;
         }
 
         var output = mode.KittyFlags.HasFlag(KittyKeyboardFlags.ReportAllKeysAsEscapeCodes)
@@ -2187,8 +2377,50 @@ public sealed class TermControl : Avalonia.Controls.Control
         return output;
     }
 
+    private static bool AwaitsTextInWin32Mode(
+        Key key,
+        KeyModifiers modifiers,
+        string? keySymbol,
+        TerminalInputMode mode) =>
+        mode.Win32InputMode &&
+        mode.KittyFlags == KittyKeyboardFlags.None &&
+        (modifiers & (KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Meta)) == 0 &&
+        (key == Key.DeadCharProcessed || IsTextInputCandidate(keySymbol));
+
+    // Text in Win32 input mode goes as key records carrying the character, never as
+    // raw text: ConPTY reads raw input bytes in the console's code page, so raw
+    // non-ASCII text ("ã", an IME commit) can arrive as other characters.
+    private string EncodeWin32Text(
+        string text,
+        (Key Key, KeyModifiers Modifiers, PhysicalKey PhysicalKey, TerminalKeyEventType EventType)? awaitingKey,
+        TerminalInputMode mode)
+    {
+        if (awaitingKey is { } k && text.Length == 1)
+        {
+            // After a dead key Windows reports the composing key as DeadCharProcessed;
+            // its position still names the key, which its key-up will carry.
+            var key = k.Key == Key.DeadCharProcessed ? k.PhysicalKey.ToQwertyKey() : k.Key;
+            var vt = KeyMapper.ToVt(key, k.Modifiers, k.PhysicalKey, text, mode, k.EventType);
+            if (vt is not null)
+            {
+                _pressedKeys.Add((key, k.PhysicalKey));
+                return vt;
+            }
+        }
+
+        var builder = new StringBuilder(text.Length * 24);
+        foreach (var c in text)
+        {
+            builder.Append(CultureInfo.InvariantCulture, $"\u001b[0;0;{(int)c};1;0;1_");
+            builder.Append(CultureInfo.InvariantCulture, $"\u001b[0;0;{(int)c};0;0;1_");
+        }
+
+        return builder.ToString();
+    }
+
     private void ClearPendingKeyTextSuppression()
     {
+        _win32KeyAwaitingText = null;
         _pendingEncodedTextInput = null;
         _suppressEncodedKeyTextInput = false;
         _suppressOptionTextInput = false;
@@ -2227,6 +2459,12 @@ public sealed class TermControl : Avalonia.Controls.Control
         if (e.Pointer.Type == PointerType.Touch)
         {
             _touchPoint = point.Position;
+            _touchScrolled = false;
+            _touchSelecting = false;
+            ClearSelection();
+            _touchHoldTimer.Stop();
+            _touchHoldTimer.Start();
+            _textInputMethodClient.Forget();
             e.Pointer.Capture(this);
             e.Handled = true;
             base.OnPointerPressed(e);
@@ -2356,14 +2594,31 @@ public sealed class TermControl : Avalonia.Controls.Control
             return;
         }
 
+        if (_touchSelecting)
+        {
+            var (x, y) = HitTest(e.GetPosition(this));
+            UpdateSelection(x, y);
+            MoveMagnifier(e.GetPosition(this));
+            e.Handled = true;
+            base.OnPointerMoved(e);
+            return;
+        }
+
         if (_touchPoint is { } previous)
         {
             var current = e.GetPosition(this);
-            var rows = (int)Math.Truncate((previous.Y - current.Y) / Math.Max(1, _cellHeight));
+            if (Math.Abs(current.X - previous.X) + Math.Abs(current.Y - previous.Y) > TouchSlop)
+            {
+                _touchHoldTimer.Stop();
+            }
+
+            // The content follows the finger: dragging down brings earlier lines into view, as on any touch screen.
+            var rows = (int)Math.Truncate((current.Y - previous.Y) / Math.Max(1, _cellHeight));
             if (rows != 0)
             {
-                ScrollBy(rows);
+                TouchScroll(rows, current);
                 _touchPoint = current;
+                _touchScrolled = true;
             }
 
             e.Handled = true;
@@ -2407,6 +2662,22 @@ public sealed class TermControl : Avalonia.Controls.Control
             _pressedMouseButton = -1;
         }
 
+        _touchHoldTimer.Stop();
+        if (_touchSelecting)
+        {
+            _touchSelecting = false;
+            _touchPoint = null;
+            TouchHoldEnded();
+            e.Pointer.Capture(null);
+            base.OnPointerReleased(e);
+            return;
+        }
+
+        if (e.Pointer.Type == PointerType.Touch && _touchPoint is not null && !_touchScrolled)
+        {
+            TouchTap(e.GetPosition(this));
+        }
+
         _touchPoint = null;
         EndSelection();
         e.Pointer.Capture(null);
@@ -2424,6 +2695,86 @@ public sealed class TermControl : Avalonia.Controls.Control
         }
 
         _suppressPointerContextRequest = false;
+    }
+
+    /// <summary>
+    /// A finger drag of <paramref name="rows"/> lines (positive: towards earlier lines), handled as the wheel
+    /// is: a program that tracks the mouse gets wheel events, a full-screen program (alternate buffer) gets
+    /// arrow keys, anything else scrolls the scrollback. Otherwise a program that draws its own screen could
+    /// not be scrolled from a touch screen at all.
+    /// </summary>
+    internal void TouchScroll(int rows, Point position)
+    {
+        var earlier = rows > 0;
+        var steps = Math.Abs(rows);
+        if (Engine.MouseTracking)
+        {
+            var (x, y) = HitTest(position);
+            for (var i = 0; i < steps; i++)
+            {
+                WriteMouseInput(earlier ? 64 : 65, x, y, released: false, KeyModifiers.None);
+            }
+
+            return;
+        }
+
+        if (Engine.AlternateBufferActive)
+        {
+            var sequence = Engine.ApplicationCursorKeys
+                ? (earlier ? "\u001bOA" : "\u001bOB")
+                : (earlier ? "\u001b[A" : "\u001b[B");
+            for (var i = 0; i < steps; i++)
+            {
+                TryWriteInput(sequence);
+            }
+
+            return;
+        }
+
+        ScrollBy(rows);
+    }
+
+    /// <summary>
+    /// A finger lifted where it touched down (without scrolling a line): a left click there, for a program
+    /// that tracks the mouse, so what it draws to be clicked (a link, a "jump to bottom") answers a tap.
+    /// Anything else keeps the tap as it was: focus, nothing typed.
+    /// </summary>
+    internal void TouchTap(Point position)
+    {
+        if (!Engine.MouseTracking)
+        {
+            return;
+        }
+
+        var (x, y) = HitTest(position);
+        WriteMouseInput(0, x, y, released: false, KeyModifiers.None);
+        WriteMouseInput(0, x, y, released: true, KeyModifiers.None);
+    }
+
+    /// <summary>
+    /// A finger held still: selects the word under it, here and never in the program, even one that tracks
+    /// the mouse (on a touch screen there is no Shift to hold); dragging on then extends the selection.
+    /// </summary>
+    internal void TouchHold(Point position)
+    {
+        _touchHoldTimer.Stop();
+        _touchSelecting = true;
+        var (x, y) = HitTest(position);
+        BeginSelection(x, y, TerminalSelectionMode.Word);
+        MoveMagnifier(position);
+    }
+
+    /// <summary>The finger that selected lifts: the selection stays shown, and is copied (a phone has no Ctrl+C).</summary>
+    internal void TouchHoldEnded()
+    {
+        _selecting = false;
+        MoveMagnifier(null);
+        if (_selection is null)
+        {
+            return;
+        }
+
+        ObserveInteractionAsync("copy", CopyAsync(InteractionOptions.Copy));
     }
 
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
@@ -2550,16 +2901,12 @@ public sealed class TermControl : Avalonia.Controls.Control
 
     private void DrainEngineInvalidation()
     {
-        // Trailing edge: clear the flag before handling so an invalidation that
-        // arrives during handling is observed by the loop check below. A producer
-        // that exchanges the flag from 0 to 1 posts its own drain; one that finds
-        // it already 1 relies on this loop's recheck.
-        do
-        {
-            Interlocked.Exchange(ref _invalidationPending, 0);
-            HandleEngineInvalidated();
-        }
-        while (Volatile.Read(ref _invalidationPending) != 0);
+        // Trailing edge: clear the flag before handling, so an invalidation that
+        // arrives during handling flips it from 0 to 1 and posts the next drain
+        // itself. No loop here: looping keeps the UI thread from returning to the
+        // dispatcher for as long as output keeps arriving.
+        Interlocked.Exchange(ref _invalidationPending, 0);
+        HandleEngineInvalidated();
     }
 
     private void HandleEngineInvalidated()
@@ -3219,6 +3566,11 @@ public sealed class TermControl : Avalonia.Controls.Control
 
     private void SendFocusChanged(bool focused)
     {
+        if (_connection?.ReportFocus(focused) == true)
+        {
+            return;
+        }
+
         if (Engine.FocusTracking)
         {
             TryWriteInput(focused ? "\u001b[I" : "\u001b[O");
