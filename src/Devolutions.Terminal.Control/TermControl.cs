@@ -13,6 +13,7 @@ using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Platform;
 using Avalonia.Platform.Storage;
+using Avalonia.Styling;
 using Avalonia.Threading;
 using Devolutions.Terminal.Connection;
 using Devolutions.Terminal.Core;
@@ -356,7 +357,7 @@ public sealed class TermControl : Avalonia.Controls.Control
         var scale = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1;
         _renderer.Resize(new RenderViewport(columns, rows, scale));
         MeasureGlyph();
-        Engine.Scheme = profile.ResolveScheme();
+        Engine.Scheme = profile.ResolveScheme(useLightScheme: ActualThemeVariant == ThemeVariant.Light);
         Engine.ConfigureOptionalFeatures(
             profile.AllowVtClipboardWrite,
             profile.AllowOscNotifications,

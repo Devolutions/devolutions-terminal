@@ -53,6 +53,9 @@ public sealed class ColorScheme
 
     public ColorScheme WithCursor(uint color) => Copy(cursor: ForceOpaque(color));
 
+    /// <summary>Returns a copy with a new selection overlay color; its alpha channel is kept.</summary>
+    public ColorScheme WithSelectionBackground(uint color) => Copy(selectionBackground: color);
+
     public static bool TryParseXtermColor(ReadOnlySpan<char> value, out uint color)
     {
         color = 0;
@@ -224,13 +227,14 @@ public sealed class ColorScheme
         uint? foreground = null,
         uint? background = null,
         uint? cursor = null,
-        uint[]? table = null) => new()
+        uint[]? table = null,
+        uint? selectionBackground = null) => new()
     {
         Name = Name,
         Foreground = foreground ?? Foreground,
         Background = background ?? Background,
         Cursor = cursor ?? Cursor,
-        SelectionBackground = SelectionBackground,
+        SelectionBackground = selectionBackground ?? SelectionBackground,
         Table = table ?? (uint[])Table.Clone(),
     };
 

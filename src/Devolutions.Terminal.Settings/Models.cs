@@ -485,7 +485,59 @@ public sealed class ProfileSettings
         Origin = SettingsOrigin.Generated,
     };
 
-    public ColorScheme ResolveScheme() => Core.ColorScheme.FromName(ColorScheme);
+    /// <summary>
+    /// The color schemes this profile's <see cref="DarkColorScheme"/> and <see cref="LightColorScheme"/>
+    /// names are resolved against. The settings loader fills it with every loaded scheme.
+    /// </summary>
+    [JsonIgnore]
+    public IReadOnlyList<SchemeSettings> SchemeCatalog { get; set; } = [];
+
+    public ColorScheme ResolveScheme() => ResolveScheme(useLightScheme: false);
+
+    /// <summary>
+    /// Resolves the terminal palette: the named scheme (light or dark variant) from
+    /// <see cref="SchemeCatalog"/>, falling back to the built-in schemes, with this profile's
+    /// foreground, background, cursor and selection overrides applied on top.
+    /// </summary>
+    public ColorScheme ResolveScheme(bool useLightScheme)
+    {
+        var name = useLightScheme ? LightColorScheme : DarkColorScheme;
+        var scheme = SchemeCatalog
+            .FirstOrDefault(candidate => candidate.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+            ?.ToColorScheme()
+            ?? Core.ColorScheme.FromName(name);
+
+        if (TryParseColor(Foreground, out var foreground))
+        {
+            scheme = scheme.WithForeground(foreground);
+        }
+
+        if (TryParseColor(Background, out var background))
+        {
+            scheme = scheme.WithBackground(background);
+        }
+
+        if (TryParseColor(CursorColor, out var cursor))
+        {
+            scheme = scheme.WithCursor(cursor);
+        }
+
+        if (TryParseColor(SelectionBackground, out var selection))
+        {
+            scheme = scheme.WithSelectionBackground(SchemeSettings.SelectionColor(selection));
+        }
+
+        return scheme;
+    }
+
+    private static bool TryParseColor(string? value, out uint color)
+    {
+        color = 0;
+        return !string.IsNullOrWhiteSpace(value) &&
+               Core.ColorScheme.TryParseXtermColor(value.Trim(), out color);
+    }
+
+
     public string ExpandCommandline() => System.Environment.ExpandEnvironmentVariables(Commandline);
 
     public string ExpandStartingDirectory()
@@ -536,6 +588,64 @@ public sealed class SchemeSettings
 
     [JsonIgnore]
     internal JsonObject? SourceDocument { get; set; }
+
+    /// <summary>
+    /// Converts this scheme to a terminal palette, or returns <see langword="null"/> when any of its
+    /// colors is not a valid <c>#rgb</c>, <c>#rrggbb</c> or <c>rgb:</c> color.
+    /// </summary>
+    public ColorScheme? ToColorScheme()
+    {
+        if (!TryParse(Foreground, out var foreground) ||
+            !TryParse(Background, out var background) ||
+            !TryParse(CursorColor, out var cursor) ||
+            !TryParse(SelectionBackground, out var selection) ||
+            !TryParse(Black, out var black) ||
+            !TryParse(Red, out var red) ||
+            !TryParse(Green, out var green) ||
+            !TryParse(Yellow, out var yellow) ||
+            !TryParse(Blue, out var blue) ||
+            !TryParse(Purple, out var purple) ||
+            !TryParse(Cyan, out var cyan) ||
+            !TryParse(White, out var white) ||
+            !TryParse(BrightBlack, out var brightBlack) ||
+            !TryParse(BrightRed, out var brightRed) ||
+            !TryParse(BrightGreen, out var brightGreen) ||
+            !TryParse(BrightYellow, out var brightYellow) ||
+            !TryParse(BrightBlue, out var brightBlue) ||
+            !TryParse(BrightPurple, out var brightPurple) ||
+            !TryParse(BrightCyan, out var brightCyan) ||
+            !TryParse(BrightWhite, out var brightWhite))
+        {
+            return null;
+        }
+
+        return new ColorScheme
+        {
+            Name = Name,
+            Foreground = foreground,
+            Background = background,
+            Cursor = cursor,
+            SelectionBackground = SelectionColor(selection),
+            Table =
+            [
+                black, red, green, yellow, blue, purple, cyan, white,
+                brightBlack, brightRed, brightGreen, brightYellow,
+                brightBlue, brightPurple, brightCyan, brightWhite,
+            ],
+        };
+    }
+
+    /// <summary>
+    /// The selection is painted over the text, so an opaque settings color is drawn translucent
+    /// (as the built-in schemes are) to keep the selected text readable.
+    /// </summary>
+    internal static uint SelectionColor(uint color) => (color & 0x00FFFFFFu) | 0x80000000u;
+
+    private static bool TryParse(string? value, out uint color)
+    {
+        color = 0;
+        return value is not null && ColorScheme.TryParseXtermColor(value.Trim(), out color);
+    }
 }
 
 public sealed class ThemeColor
