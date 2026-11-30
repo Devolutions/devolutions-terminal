@@ -450,6 +450,14 @@ public static class SettingsLoader
             }
         }
 
+        // Profiles name their color scheme; give them the loaded catalog so a terminal resolves
+        // the configured palette (built-in, user-defined or fragment) rather than a hard-coded set.
+        settings.ProfileDefaults.SchemeCatalog = settings.Schemes;
+        foreach (var profile in settings.Profiles)
+        {
+            profile.SchemeCatalog = settings.Schemes;
+        }
+
         if (root["themes"] is JsonArray themes)
         {
             foreach (var themeNode in themes.OfType<JsonObject>())

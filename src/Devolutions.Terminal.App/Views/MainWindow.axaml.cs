@@ -2966,53 +2966,10 @@ public partial class MainWindow :
         return selected.WithOverrides(terminal);
     }
 
-    private ColorScheme? FindColorScheme(string name)
-    {
-        var scheme = _settings.Schemes.FirstOrDefault(candidate =>
-            candidate.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
-        if (scheme is null ||
-            !TryParseSchemeColor(scheme.Foreground, out var foreground) ||
-            !TryParseSchemeColor(scheme.Background, out var background) ||
-            !TryParseSchemeColor(scheme.CursorColor, out var cursor) ||
-            !TryParseSchemeColor(scheme.SelectionBackground, out var selection) ||
-            !TryParseSchemeColor(scheme.Black, out var black) ||
-            !TryParseSchemeColor(scheme.Red, out var red) ||
-            !TryParseSchemeColor(scheme.Green, out var green) ||
-            !TryParseSchemeColor(scheme.Yellow, out var yellow) ||
-            !TryParseSchemeColor(scheme.Blue, out var blue) ||
-            !TryParseSchemeColor(scheme.Purple, out var purple) ||
-            !TryParseSchemeColor(scheme.Cyan, out var cyan) ||
-            !TryParseSchemeColor(scheme.White, out var white) ||
-            !TryParseSchemeColor(scheme.BrightBlack, out var brightBlack) ||
-            !TryParseSchemeColor(scheme.BrightRed, out var brightRed) ||
-            !TryParseSchemeColor(scheme.BrightGreen, out var brightGreen) ||
-            !TryParseSchemeColor(scheme.BrightYellow, out var brightYellow) ||
-            !TryParseSchemeColor(scheme.BrightBlue, out var brightBlue) ||
-            !TryParseSchemeColor(scheme.BrightPurple, out var brightPurple) ||
-            !TryParseSchemeColor(scheme.BrightCyan, out var brightCyan) ||
-            !TryParseSchemeColor(scheme.BrightWhite, out var brightWhite))
-        {
-            return null;
-        }
-
-        return new ColorScheme
-        {
-            Name = scheme.Name,
-            Foreground = foreground,
-            Background = background,
-            Cursor = cursor,
-            SelectionBackground = selection,
-            Table =
-            [
-                black, red, green, yellow, blue, purple, cyan, white,
-                brightBlack, brightRed, brightGreen, brightYellow,
-                brightBlue, brightPurple, brightCyan, brightWhite,
-            ],
-        };
-    }
-
-    private static bool TryParseSchemeColor(string value, out uint color) =>
-        ColorScheme.TryParseXtermColor(value, out color);
+    private ColorScheme? FindColorScheme(string name) =>
+        _settings.Schemes
+            .FirstOrDefault(candidate => candidate.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+            ?.ToColorScheme();
 
     private ProfileSettings ResolveSplitProfile(SplitPaneArgs? args) =>
         args?.SplitMode == SplitType.Duplicate && _activeTab?.Panes.ActiveContent is { } activePane
