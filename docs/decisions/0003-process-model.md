@@ -17,6 +17,11 @@ current-user-only named-pipe IPC. Keep protocol messages versioned and
 source-generated. The broker owns windows and transferable terminal sessions;
 Avalonia owns UI dispatch.
 
+Launchers may retry while connecting to a newly elected broker. Once they
+start writing an activation, a missing reply does not mean the window failed
+to open. They wait for startup to finish and report an unconfirmed launch
+rather than sending the action again or starting another host.
+
 ## Consequences
 
 - `wt -w`, global summon, and tab tear-off do not depend on WinRT remoting.

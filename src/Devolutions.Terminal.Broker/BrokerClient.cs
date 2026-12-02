@@ -6,6 +6,7 @@ namespace Devolutions.Terminal.Broker;
 
 public sealed class BrokerClient
 {
+    private static readonly TimeSpan ActivationTimeout = TimeSpan.FromSeconds(30);
     private readonly BrokerEndpointStore _endpointStore;
 
     public BrokerClient(string instanceKey = "default", string? endpointDirectory = null)
@@ -13,11 +14,37 @@ public sealed class BrokerClient
         _endpointStore = new BrokerEndpointStore(endpointDirectory, instanceKey);
     }
 
-    public async ValueTask<BrokerResponse> SendAsync(
+    public async ValueTask<BrokerResponse> ForwardToPrimaryAsync(string targetWindow, string payload)
+    {
+        // The election winner may not have published its endpoint yet.
+        for (var attempt = 1; ; attempt++)
+        {
+            var response = await SendToEndpointAsync(
+                targetWindow, payload, TimeSpan.FromMilliseconds(500), ActivationTimeout, CancellationToken.None)
+                .ConfigureAwait(false);
+            if (response.Status != BrokerStatus.Unavailable || attempt == 10)
+            {
+                return response;
+            }
+
+            await Task.Delay(50).ConfigureAwait(false);
+        }
+    }
+
+    public ValueTask<BrokerResponse> SendAsync(
         string targetWindow,
         string payload,
         TimeSpan? timeout = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        SendToEndpointAsync(targetWindow, payload, timeout ?? TimeSpan.FromSeconds(2),
+            timeout ?? ActivationTimeout, cancellationToken);
+
+    private async ValueTask<BrokerResponse> SendToEndpointAsync(
+        string targetWindow,
+        string payload,
+        TimeSpan connectTimeout,
+        TimeSpan requestTimeout,
+        CancellationToken cancellationToken)
     {
         var endpoint = _endpointStore.Read();
         if (endpoint is null)
@@ -34,8 +61,10 @@ public sealed class BrokerClient
                 $"Endpoint protocol {endpoint.ProtocolVersion} is not supported.");
         }
 
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        linked.CancelAfter(timeout ?? TimeSpan.FromSeconds(2));
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(requestTimeout);
+        using var connect = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
+        connect.CancelAfter(connectTimeout);
         var request = new BrokerRequest(
             BrokerProtocol.Version,
             Guid.NewGuid().ToString("N"),
@@ -43,53 +72,52 @@ public sealed class BrokerClient
             endpoint.AuthenticationToken,
             targetWindow,
             payload);
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(
-            request,
-            BrokerJsonContext.Default.BrokerRequest);
-        while (true)
+        try
         {
-            try
+            while (true)
             {
                 await using var pipe = new NamedPipeClientStream(
                     ".",
                     endpoint.PipeName,
                     PipeDirection.InOut,
                     PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-                await pipe.ConnectAsync(linked.Token).ConfigureAwait(false);
-                await BrokerHost.WriteFrameAsync(pipe, bytes, linked.Token).ConfigureAwait(false);
-                var responseBytes = await BrokerHost.ReadFrameAsync(pipe, linked.Token)
-                    .ConfigureAwait(false);
-                return JsonSerializer.Deserialize(
-                        responseBytes,
-                        BrokerJsonContext.Default.BrokerResponse)
-                    ?? BrokerResponse.Unavailable("The broker returned an empty response.");
-            }
-            catch (IOException) when (!linked.IsCancellationRequested)
-            {
                 try
                 {
-                    await Task.Delay(TimeSpan.FromMilliseconds(10), linked.Token)
-                        .ConfigureAwait(false);
+                    await pipe.ConnectAsync(connect.Token).ConfigureAwait(false);
                 }
-                catch (OperationCanceledException ex)
+                catch (IOException) when (!connect.IsCancellationRequested)
                 {
-                    DeleteStaleEndpoint(endpoint);
-                    return BrokerResponse.Unavailable(
-                        $"The broker request timed out or was canceled: {ex.Message}");
+                    await Task.Delay(10, connect.Token).ConfigureAwait(false);
+                    continue;
                 }
+
+                return await SendConnectedAsync(pipe, request, deadline.Token).ConfigureAwait(false);
             }
-            catch (OperationCanceledException ex)
-            {
-                DeleteStaleEndpoint(endpoint);
-                return BrokerResponse.Unavailable(
-                    $"The broker request timed out or was canceled: {ex.Message}");
-            }
-            catch (Exception ex) when (ex is IOException or TimeoutException)
-            {
-                DeleteStaleEndpoint(endpoint);
-                return BrokerResponse.Unavailable(
-                    $"The broker endpoint is stale or unavailable: {ex.Message}");
-            }
+        }
+        catch (Exception ex) when (ex is IOException or OperationCanceledException or TimeoutException)
+        {
+            DeleteStaleEndpoint(endpoint);
+            return BrokerResponse.Unavailable($"Could not connect to the broker: {ex.Message}");
+        }
+    }
+
+    private static async ValueTask<BrokerResponse> SendConnectedAsync(
+        NamedPipeClientStream pipe, BrokerRequest request, CancellationToken cancellationToken)
+    {
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(request, BrokerJsonContext.Default.BrokerRequest);
+        try
+        {
+            await BrokerHost.WriteFrameAsync(pipe, bytes, cancellationToken).ConfigureAwait(false);
+            var responseBytes = await BrokerHost.ReadFrameAsync(pipe, cancellationToken).ConfigureAwait(false);
+            return JsonSerializer.Deserialize(responseBytes, BrokerJsonContext.Default.BrokerResponse)
+                ?? throw new InvalidDataException("The broker returned an empty response.");
+        }
+        catch (Exception ex) when (ex is IOException or OperationCanceledException or TimeoutException or
+            InvalidDataException or JsonException)
+        {
+            // Unavailable invites a retry (or a new host). Losing the reply does not undo the window.
+            return new(BrokerProtocol.Version, request.RequestId, BrokerStatus.Failed,
+                $"The broker did not confirm the launch. It may already have been executed: {ex.Message}");
         }
     }
 
