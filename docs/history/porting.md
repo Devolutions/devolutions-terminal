@@ -475,7 +475,9 @@ validation green.
 - **Reflow and wide glyphs.** Easy to get wrong; steal cases from
   `ReflowTests.cpp`.
 - **COM + NativeAOT.** VS/WSL detection must not use runtime-callable
-  wrappers. Prefer CLI (`wsl.exe -l -q`, `vswhere`).
+  wrappers. Read WSL distributions from the `HKCU\...\Lxss` registry key, as
+  WT does, because `wsl.exe` can block for up to a minute when WSL is not
+  installed. Prefer CLI (`vswhere`) for VS.
 - **settings.json comments.** WT allows comments; STJ needs
   `ReadCommentHandling.Skip` on a serializer that still AOT-compiles.
 - **Default terminal / handoff.** Requires packaged identity. Do not block

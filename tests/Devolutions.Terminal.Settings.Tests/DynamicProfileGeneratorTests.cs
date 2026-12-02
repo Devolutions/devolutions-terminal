@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
-using System.Text;
 using Devolutions.Terminal.Settings;
+using Microsoft.Win32;
 using Xunit;
 
 namespace Devolutions.Terminal.Settings.Tests;
@@ -300,18 +300,13 @@ public sealed class DynamicProfileGeneratorTests
     {
         using var fixture = new DirectoryFixture();
         fixture.Touch("System32", "wsl.exe");
-        var runner = new StubRunner(new DynamicProfileCommandResult(
-            0,
-            "Ubuntu\0\r\nDocker-Desktop\0\r\nDebian\0\r\nubuntu\0",
-            string.Empty,
-            false));
+        var environment = fixture.Environment(
+            wslDistributions: ["Ubuntu", "Docker-Desktop", "Debian", "ubuntu", "rancher-desktop-data"]);
 
-        var result = await new WslDistroProfileGenerator(
-            runner,
-            fixture.Environment(),
-            TimeSpan.FromMilliseconds(50)).GenerateAsync(default);
+        var result = await new WslDistroProfileGenerator(environment).GenerateAsync(default);
 
         Assert.Equal(["Debian", "Ubuntu"], result.Profiles.Select(profile => profile.Name));
+        Assert.Empty(result.Diagnostics);
         Assert.Equal(
             "{2c4de342-38b7-51cf-b940-2309a097f518}",
             result.Profiles.Single(profile => profile.Name == "Ubuntu").Guid);
@@ -325,21 +320,64 @@ public sealed class DynamicProfileGeneratorTests
         Assert.Equal(
             $"\"{fixture.PathOf("System32", "wsl.exe")}\" -d Ubuntu",
             result.Profiles.Single(profile => profile.Name == "Ubuntu").Commandline);
-        Assert.Equal(["--list", "--quiet"], runner.LastCommand!.Arguments);
-        Assert.Equal(Encoding.Unicode.WebName, runner.LastCommand.StandardOutputEncoding!.WebName);
     }
 
     [Fact]
-    public async Task WslTimeoutProducesExplicitDiagnostic()
+    public async Task WslWithoutRegisteredDistributionsIsSkippedWithoutDiagnostics()
     {
         using var fixture = new DirectoryFixture();
         fixture.Touch("System32", "wsl.exe");
-        var runner = new StubRunner(new DynamicProfileCommandResult(-1, string.Empty, string.Empty, true));
 
-        var result = await new WslDistroProfileGenerator(runner, fixture.Environment()).GenerateAsync(default);
+        var result = await new WslDistroProfileGenerator(fixture.Environment()).GenerateAsync(default);
 
         Assert.Empty(result.Profiles);
-        Assert.Contains(result.Diagnostics, item => item.Code == "DynamicProfileCommandTimedOut");
+        Assert.Empty(result.Diagnostics);
+    }
+
+    [Fact]
+    public void WslRegistryReturnsOnlyInstalledDistributions()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var root = $@"Software\Devolutions.Terminal.Tests-{Guid.NewGuid():N}";
+        var lxssPath = root + @"\Lxss";
+        Assert.Empty(WslDistributionRegistry.ReadInstalledDistributionNames(lxssPath));
+        try
+        {
+            using (var lxss = Registry.CurrentUser.CreateSubKey(lxssPath))
+            {
+                void AddDistribution(string keyName, string? name, int? state)
+                {
+                    using var key = lxss.CreateSubKey(keyName);
+                    if (name is not null)
+                    {
+                        key.SetValue("DistributionName", name);
+                    }
+
+                    if (state is not null)
+                    {
+                        key.SetValue("State", state.Value, RegistryValueKind.DWord);
+                    }
+                }
+
+                AddDistribution(Guid.NewGuid().ToString("B"), "Ubuntu", 1);
+                AddDistribution(Guid.NewGuid().ToString("B"), "Legacy", null);
+                AddDistribution(Guid.NewGuid().ToString("B"), "Installing", 3);
+                AddDistribution(Guid.NewGuid().ToString("B"), null, 1);
+                AddDistribution("AppxInstallerCache", "NotADistribution", 1);
+            }
+
+            Assert.Equal(
+                ["Legacy", "Ubuntu"],
+                WslDistributionRegistry.ReadInstalledDistributionNames(lxssPath).Order(StringComparer.Ordinal));
+        }
+        finally
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(root, throwOnMissingSubKey: false);
+        }
     }
 
     [Fact]
@@ -696,7 +734,8 @@ public sealed class DynamicProfileGeneratorTests
             bool enableSshProfiles = false,
             bool isLinux = false,
             bool isMacOS = false,
-            string? shell = null) => new()
+            string? shell = null,
+            IReadOnlyList<string>? wslDistributions = null) => new()
         {
             IsWindows = !isLinux && !isMacOS,
             IsLinux = isLinux,
@@ -714,6 +753,7 @@ public sealed class DynamicProfileGeneratorTests
             EnumerateDirectories = path =>
                 System.IO.Directory.Exists(path) ? System.IO.Directory.EnumerateDirectories(path) : [],
             ReadLines = readFiles ? File.ReadLines : _ => [],
+            ReadWslDistributionNames = () => wslDistributions ?? [],
             ResolveExecutable = executable =>
             {
                 var candidate = PathOf("path", executable);
