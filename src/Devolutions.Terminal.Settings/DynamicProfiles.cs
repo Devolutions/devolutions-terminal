@@ -243,6 +243,7 @@ public sealed class DynamicProfileManager
             catch (Exception ex) when (
                 ex is IOException or
                 UnauthorizedAccessException or
+                System.Security.SecurityException or
                 InvalidOperationException or
                 System.ComponentModel.Win32Exception)
             {

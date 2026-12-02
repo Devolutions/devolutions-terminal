@@ -16,8 +16,8 @@ public sealed class WslDistroProfileGenerator : IDynamicProfileGenerator
     public string Icon => "ms-appx:///ProfileGeneratorIcons/WSL.png";
 
     // Distributions come from the registry rather than `wsl.exe --list`:
-    // wsl.exe exists even when WSL is not installed and may block for up to a
-    // minute, which used to delay startup until the command timed out.
+    // the inbox stub exists even when WSL is not installed, and the previous
+    // five-second timeout still delayed every profile load.
     public ValueTask<DynamicProfileGeneratorResult> GenerateAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();

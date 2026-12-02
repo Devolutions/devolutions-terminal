@@ -1,4 +1,6 @@
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+using System.Security;
 using Devolutions.Terminal.Settings;
 using Microsoft.Win32;
 using Xunit;
@@ -7,6 +9,8 @@ namespace Devolutions.Terminal.Settings.Tests;
 
 public sealed class DynamicProfileGeneratorTests
 {
+    public static bool IsWindows => OperatingSystem.IsWindows();
+
     [Fact]
     public async Task LinuxShellsUseShellAndPathExecutables()
     {
@@ -301,7 +305,11 @@ public sealed class DynamicProfileGeneratorTests
         using var fixture = new DirectoryFixture();
         fixture.Touch("System32", "wsl.exe");
         var environment = fixture.Environment(
-            wslDistributions: ["Ubuntu", "Docker-Desktop", "Debian", "ubuntu", "rancher-desktop-data"]);
+            wslDistributions:
+            [
+                "Ubuntu", "Docker-Desktop", "Debian", "ubuntu", "rancher-desktop-data",
+                " Ubuntu ", "   ",
+            ]);
 
         var result = await new WslDistroProfileGenerator(environment).GenerateAsync(default);
 
@@ -335,13 +343,25 @@ public sealed class DynamicProfileGeneratorTests
     }
 
     [Fact]
+    public async Task WslRegistryFailureProducesGenerationDiagnostic()
+    {
+        using var fixture = new DirectoryFixture();
+        fixture.Touch("System32", "wsl.exe");
+        var environment = fixture.Environment(readWslDistributionNames: () =>
+            throw new SecurityException("Registry access denied."));
+        var manager = new DynamicProfileManager([new WslDistroProfileGenerator(environment)]);
+
+        var result = await manager.GenerateAsync();
+
+        var diagnostic = Assert.Single(result.Diagnostics);
+        Assert.Equal("DynamicProfileGenerationFailed", diagnostic.Code);
+        Assert.Contains("Registry access denied.", diagnostic.Message, StringComparison.Ordinal);
+    }
+
+    [SupportedOSPlatform("windows")]
+    [Fact(Skip = "The registry reader is Windows-only.", SkipUnless = nameof(IsWindows))]
     public void WslRegistryReturnsOnlyInstalledDistributions()
     {
-        if (!OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
         var root = $@"Software\Devolutions.Terminal.Tests-{Guid.NewGuid():N}";
         var lxssPath = root + @"\Lxss";
         Assert.Empty(WslDistributionRegistry.ReadInstalledDistributionNames(lxssPath));
@@ -364,14 +384,15 @@ public sealed class DynamicProfileGeneratorTests
                 }
 
                 AddDistribution(Guid.NewGuid().ToString("B"), "Ubuntu", 1);
-                AddDistribution(Guid.NewGuid().ToString("B"), "Legacy", null);
+                AddDistribution(Guid.NewGuid().ToString("B"), "MissingState", null);
                 AddDistribution(Guid.NewGuid().ToString("B"), "Installing", 3);
                 AddDistribution(Guid.NewGuid().ToString("B"), null, 1);
+                AddDistribution(Guid.NewGuid().ToString("B"), "   ", 1);
                 AddDistribution("AppxInstallerCache", "NotADistribution", 1);
             }
 
             Assert.Equal(
-                ["Legacy", "Ubuntu"],
+                ["Ubuntu"],
                 WslDistributionRegistry.ReadInstalledDistributionNames(lxssPath).Order(StringComparer.Ordinal));
         }
         finally
@@ -735,7 +756,8 @@ public sealed class DynamicProfileGeneratorTests
             bool isLinux = false,
             bool isMacOS = false,
             string? shell = null,
-            IReadOnlyList<string>? wslDistributions = null) => new()
+            IReadOnlyList<string>? wslDistributions = null,
+            Func<IReadOnlyList<string>>? readWslDistributionNames = null) => new()
         {
             IsWindows = !isLinux && !isMacOS,
             IsLinux = isLinux,
@@ -753,7 +775,7 @@ public sealed class DynamicProfileGeneratorTests
             EnumerateDirectories = path =>
                 System.IO.Directory.Exists(path) ? System.IO.Directory.EnumerateDirectories(path) : [],
             ReadLines = readFiles ? File.ReadLines : _ => [],
-            ReadWslDistributionNames = () => wslDistributions ?? [],
+            ReadWslDistributionNames = readWslDistributionNames ?? (() => wslDistributions ?? []),
             ResolveExecutable = executable =>
             {
                 var candidate = PathOf("path", executable);

@@ -476,8 +476,8 @@ validation green.
   `ReflowTests.cpp`.
 - **COM + NativeAOT.** VS/WSL detection must not use runtime-callable
   wrappers. Read WSL distributions from the `HKCU\...\Lxss` registry key, as
-  WT does, because `wsl.exe` can block for up to a minute when WSL is not
-  installed. Prefer CLI (`vswhere`) for VS.
+  WT does, because the inbox `wsl.exe` stub exists without WSL and can delay
+  profile loading. Prefer CLI (`vswhere`) for VS.
 - **settings.json comments.** WT allows comments; STJ needs
   `ReadCommentHandling.Skip` on a serializer that still AOT-compiles.
 - **Default terminal / handoff.** Requires packaged identity. Do not block
