@@ -84,7 +84,25 @@ public sealed class BrokerTests
     }
 
     [Fact]
-    public async Task RequestTimeoutDoesNotDeleteHealthyEndpoint()
+    public async Task SlowFirstWindowIsDispatchedOnce()
+    {
+        using var fixture = new BrokerFixture();
+        var handler = new GateHandler();
+        var client = new BrokerClient(fixture.Key, fixture.Directory);
+        // Election happens before the new primary publishes its endpoint.
+        var launch = client.ForwardToPrimaryAsync("use-new", "launch").AsTask();
+        await using var host = Assert.IsType<BrokerHost>(
+            BrokerHost.TryCreate(handler, fixture.Key, fixture.Directory));
+        await handler.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await Task.Delay(TimeSpan.FromSeconds(1));
+        handler.Release.SetResult();
+
+        Assert.Equal(BrokerStatus.Success, (await launch).Status);
+        Assert.Equal(1, handler.DispatchCount);
+    }
+
+    [Fact]
+    public async Task UnacknowledgedActivationDoesNotPermitAnotherLaunch()
     {
         using var fixture = new BrokerFixture();
         var handler = new GateHandler();
@@ -92,18 +110,17 @@ public sealed class BrokerTests
             BrokerHost.TryCreate(handler, fixture.Key, fixture.Directory));
         var client = new BrokerClient(fixture.Key, fixture.Directory);
 
-        var timedOut = await client.SendAsync(
-            "use-any",
-            "first",
-            TimeSpan.FromMilliseconds(50));
+        var pending = client.SendAsync("use-new", "launch", TimeSpan.FromSeconds(1)).AsTask();
+        await handler.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var unacknowledged = await pending.WaitAsync(TimeSpan.FromSeconds(5));
         handler.Release.TrySetResult();
-        var second = await client.SendAsync(
-            "use-any",
-            "second",
-            TimeSpan.FromSeconds(2));
 
-        Assert.Equal(BrokerStatus.Unavailable, timedOut.Status);
+        // A separate, intentional launch with the same payload still works.
+        var second = await client.SendAsync("use-new", "launch");
+
+        Assert.Equal(BrokerStatus.Failed, unacknowledged.Status);
         Assert.Equal(BrokerStatus.Success, second.Status);
+        Assert.Equal(2, handler.DispatchCount);
         Assert.True(File.Exists(new BrokerEndpointStore(fixture.Directory, fixture.Key).EndpointPath));
     }
 
@@ -133,6 +150,9 @@ public sealed class BrokerTests
 
     private sealed class GateHandler : IBrokerRequestHandler
     {
+        private int _dispatchCount;
+        public int DispatchCount => Volatile.Read(ref _dispatchCount);
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public async ValueTask<BrokerDispatchResult> HandleAsync(
@@ -140,6 +160,8 @@ public sealed class BrokerTests
             string payload,
             CancellationToken cancellationToken)
         {
+            Interlocked.Increment(ref _dispatchCount);
+            Entered.TrySetResult();
             await Release.Task.WaitAsync(cancellationToken);
             return new(BrokerStatus.Success, payload);
         }
