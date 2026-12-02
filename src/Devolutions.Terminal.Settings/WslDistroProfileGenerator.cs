@@ -1,62 +1,42 @@
-using System.Text;
-
 namespace Devolutions.Terminal.Settings;
 
 public sealed class WslDistroProfileGenerator : IDynamicProfileGenerator
 {
     private const string ProfileIcon =
         "ms-appx:///ProfileIcons/{9acb9455-ca41-5af7-950f-6bca1bc9722f}.png";
-    private readonly IDynamicProfileCommandRunner _runner;
     private readonly DynamicProfileEnvironment _environment;
-    private readonly TimeSpan _timeout;
 
-    public WslDistroProfileGenerator(
-        IDynamicProfileCommandRunner? runner = null,
-        DynamicProfileEnvironment? environment = null,
-        TimeSpan? timeout = null)
+    public WslDistroProfileGenerator(DynamicProfileEnvironment? environment = null)
     {
-        _runner = runner ?? new DynamicProfileCommandRunner();
         _environment = environment ?? new DynamicProfileEnvironment();
-        _timeout = timeout ?? TimeSpan.FromSeconds(5);
     }
 
     public string Source => DynamicProfileSource.Wsl;
     public string DisplayName => "Windows Subsystem for Linux";
     public string Icon => "ms-appx:///ProfileGeneratorIcons/WSL.png";
 
-    public async ValueTask<DynamicProfileGeneratorResult> GenerateAsync(CancellationToken cancellationToken)
+    // Distributions come from the registry rather than `wsl.exe --list`:
+    // wsl.exe exists even when WSL is not installed and may block for up to a
+    // minute, which used to delay startup until the command timed out.
+    public ValueTask<DynamicProfileGeneratorResult> GenerateAsync(CancellationToken cancellationToken)
     {
-        var executable = Path.Combine(_environment.SystemDirectory, "wsl.exe");
-        if (!_environment.FileExists(executable))
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!_environment.FileExists(Path.Combine(_environment.SystemDirectory, "wsl.exe")))
         {
-            return DynamicProfileGeneratorResult.Empty;
+            return ValueTask.FromResult(DynamicProfileGeneratorResult.Empty);
         }
 
-        var result = await _runner.RunAsync(
-            new DynamicProfileCommand(executable, ["--list", "--quiet"], _timeout, Encoding.Unicode),
-            cancellationToken).ConfigureAwait(false);
-        if (result.TimedOut)
-        {
-            return Failure("DynamicProfileCommandTimedOut", $"'{executable} --list --quiet' timed out.");
-        }
-
-        if (result.ExitCode != 0)
-        {
-            return Failure(
-                "DynamicProfileCommandFailed",
-                $"'{executable} --list --quiet' exited with code {result.ExitCode}: {result.StandardError.Trim()}");
-        }
-
-        var profiles = result.StandardOutput
-            .Split(['\r', '\n', '\0'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        var profiles = _environment.ReadWslDistributionNames()
+            .Select(name => name.Trim())
             .Where(name =>
+                name.Length > 0 &&
                 !name.StartsWith("docker-desktop", StringComparison.OrdinalIgnoreCase) &&
                 !name.StartsWith("rancher-desktop", StringComparison.OrdinalIgnoreCase))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .Order(StringComparer.OrdinalIgnoreCase)
             .Select(CreateProfile)
             .ToArray();
-        return new DynamicProfileGeneratorResult(profiles, []);
+        return ValueTask.FromResult(new DynamicProfileGeneratorResult(profiles, []));
     }
 
     private ProfileSettings CreateProfile(string name) => new()
@@ -78,8 +58,4 @@ public sealed class WslDistroProfileGenerator : IDynamicProfileGenerator
         name.IndexOfAny([' ', '\t', '"']) >= 0
             ? "\"" + name.Replace("\"", "\\\"") + "\""
             : name;
-
-    private DynamicProfileGeneratorResult Failure(string code, string message) => new(
-        [],
-        [new SettingsDiagnostic(SettingsDiagnosticSeverity.Warning, code, message, Source)]);
 }

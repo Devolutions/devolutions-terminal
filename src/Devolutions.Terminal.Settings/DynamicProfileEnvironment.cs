@@ -15,6 +15,8 @@ public sealed class DynamicProfileEnvironment
     public Func<string, string> ExpandEnvironmentVariables { get; init; } =
         Environment.ExpandEnvironmentVariables;
     public Func<string, string?> ResolveExecutable { get; init; } = ResolveFromPath;
+    public Func<IReadOnlyList<string>> ReadWslDistributionNames { get; init; } =
+        () => WslDistributionRegistry.ReadInstalledDistributionNames();
     public string ProgramFiles { get; init; } =
         Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
     public string ProgramFilesX86 { get; init; } =

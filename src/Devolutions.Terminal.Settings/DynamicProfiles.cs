@@ -190,7 +190,7 @@ public sealed class DynamicProfileManager
             {
                 new InboxShellProfileGenerator(environment),
                 new PowerShellCoreProfileGenerator(environment),
-                new WslDistroProfileGenerator(commandRunner, environment),
+                new WslDistroProfileGenerator(environment),
                 new VisualStudioProfileGenerator(commandRunner, environment),
             };
         if (environment.EnableSshProfiles)
