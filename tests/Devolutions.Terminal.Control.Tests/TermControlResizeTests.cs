@@ -155,9 +155,7 @@ public sealed class TermControlResizeTests
             ArrangeControl(control, 1040, 600);
             var expectedColumns = control.Engine.Columns;
             Assert.NotEqual(62, expectedColumns);
-            await Task.Delay(80);
-            Dispatcher.UIThread.RunJobs();
-            Assert.Equal(expectedColumns, connection.Columns);
+            await WaitForAsync(() => connection.Columns == expectedColumns);
             var resizeCount = connection.ResizeCount;
 
             await control.RestartAsync();
@@ -232,6 +230,27 @@ public sealed class TermControlResizeTests
             {
                 await control.CloseAsync();
             }
+        }
+    }
+
+    // The PTY resize goes out on a debounce DispatcherTimer tick, which a slow
+    // CI runner can deliver well after a fixed delay. Pump the dispatcher until
+    // the condition holds, failing only after a generous deadline.
+    private static async Task WaitForAsync(Func<bool> condition, int timeoutMilliseconds = 5000)
+    {
+        var deadline = Environment.TickCount64 + timeoutMilliseconds;
+        while (true)
+        {
+            Dispatcher.UIThread.RunJobs();
+            if (condition())
+            {
+                return;
+            }
+
+            Assert.True(
+                Environment.TickCount64 < deadline,
+                $"Condition was not met within {timeoutMilliseconds} ms.");
+            await Task.Delay(10);
         }
     }
 

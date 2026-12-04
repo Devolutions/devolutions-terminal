@@ -179,6 +179,13 @@ public partial class MainWindow :
         Height = Math.Max(400, (_settings.InitialRows * defaultCell.Height) + 56);
         _normalSize = new WindowSizeState { Width = Width, Height = Height };
         Opened += OnOpened;
+        Activated += (_, _) =>
+        {
+            if (_activeTab is { } tab && MarkProgramStatusSeen(tab))
+            {
+                RebuildTabs();
+            }
+        };
         PositionChanged += (_, _) =>
             Dispatcher.UIThread.Post(CaptureNormalWindowBounds, DispatcherPriority.Background);
         PropertyChanged += (_, args) =>
@@ -1087,14 +1094,7 @@ public partial class MainWindow :
             ShowTerminalContextMenu(pane, hyperlink: null);
         };
         pane.Presentation.IsAdministrator = OperatingSystem.IsWindows() && profile.Elevate;
-        control.ProgramStatusChanged += (_, snapshot) =>
-        {
-            pane.Presentation.ProgramStatus = snapshot;
-            if (FindTab(pane) is not null)
-            {
-                RebuildTabs();
-            }
-        };
+        control.ProgramStatusChanged += (_, snapshot) => OnProgramStatusChanged(pane, snapshot);
         control.TitleChanged += (_, title) =>
         {
             pane.Title = ResolveTerminalTitle(profile, title);
@@ -1264,6 +1264,7 @@ public partial class MainWindow :
 
         _activeTab = tab;
         _tabCollection.Activate(tab);
+        MarkProgramStatusSeen(tab);
         tab.Panes.ActiveContent!.Presentation.HasUnseenActivity = false;
         tab.Panes.ActiveContent.Presentation.HasBellIndicator = false;
         SynchronizeTitle(tab);
@@ -1562,19 +1563,28 @@ public partial class MainWindow :
             }
 
             content.Children.Add(prefix);
+            var activity = _settings.ShowProgramActivityInTabs
+                ? ProgramActivity.Select(
+                    tab.Panes.Leaves().Select(static pane => pane.Presentation),
+                    includeWorking: !ReferenceEquals(tab, _activeTab))
+                : ProgramActivity.None;
+            var programMessage = _settings.ShowProgramActivityMessagesInTabs
+                ? ProgramActivityMessage(activity)
+                : null;
             var title = new TextBlock
             {
-                Text = tab.Title,
+                Text = programMessage ?? tab.Title,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 VerticalAlignment = VerticalAlignment.Center,
                 FontFamily = TabTitleFontFamily,
                 FontWeight = presentation.HasUnseenActivity ? FontWeight.Bold : FontWeight.Normal,
+                FontStyle = programMessage is null ? FontStyle.Normal : FontStyle.Italic,
             };
             Grid.SetColumn(title, 1);
             content.Children.Add(title);
 
             var status = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
-            if (CreateProgramStatusIndicator(tab) is { } programStatusIndicator)
+            if (CreateProgramStatusIndicator(activity, animate: !_settings.DisableAnimations) is { } programStatusIndicator)
             {
                 status.Children.Add(programStatusIndicator);
             }
@@ -1706,56 +1716,69 @@ public partial class MainWindow :
         _macOsMenuRefresh?.Invoke();
     }
 
-    internal static TextBlock? CreateProgramStatusIndicator(TerminalTab tab)
+    internal static ProgramActivityIndicator? CreateProgramStatusIndicator(ProgramActivity activity, bool animate = true)
     {
-        var programStatus = tab.Panes.Leaves()
-            .SelectMany(static pane => pane.Presentation.ProgramStatus?.Records.Values
-                .Select(record => (Pane: pane, Record: record)) ?? [])
-            .OrderBy(static item => item.Record.State switch
-            {
-                TerminalProgramState.Blocked => 0,
-                TerminalProgramState.Error => 1,
-                TerminalProgramState.Done => 2,
-                TerminalProgramState.Working => 3,
-                _ => 4,
-            })
-            .FirstOrDefault();
-        if (programStatus.Record is not { } record) return null;
+        if (activity.Kind == ProgramActivityKind.None) return null;
 
-        var symbol = record.State switch
+        var description = activity.Describe();
+        var indicator = new ProgramActivityIndicator(activity.Kind, activity.Progress, animate)
         {
-            TerminalProgramState.Blocked => "!",
-            TerminalProgramState.Error => "×",
-            TerminalProgramState.Done => "✓",
-            TerminalProgramState.Working => "⋯",
-            _ => "○",
+            VerticalAlignment = VerticalAlignment.Center,
         };
-        var description = $"{SanitizeProgramStatusText(programStatus.Pane.Title)}: {record.State}";
-        if (record.Id.Length > 0) description += $" [{record.Id}]";
-        var app = programStatus.Pane.Presentation.ProgramStatus?.GetEffectiveApp(record.Id);
-        if (app is not null) description += $" ({app})";
-        if (record.Kind is { } kind) description += $" ({kind})";
-        if (record.Progress is { } progress) description += $" {progress}%";
-        if (!string.IsNullOrEmpty(record.Title)) description += $" — {SanitizeProgramStatusText(record.Title)}";
-        if (!string.IsNullOrEmpty(record.Message)) description += $": {SanitizeProgramStatusText(record.Message)}";
-        var indicator = new TextBlock { Text = symbol, VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetName(indicator, description);
         ToolTip.SetTip(indicator, description);
         return indicator;
     }
 
-    private static string SanitizeProgramStatusText(string text)
+    /// <summary>
+    /// The message of a blocked or failed program, which Rex shows in the tab
+    /// header in place of the title.
+    /// </summary>
+    internal static string? ProgramActivityMessage(ProgramActivity activity) =>
+        activity is { Kind: ProgramActivityKind.Blocked or ProgramActivityKind.Error, NeedsAttention: true, Record.Message: { Length: > 0 } message }
+            ? ProgramActivity.Sanitize(message)
+            : null;
+
+    private void OnProgramStatusChanged(TerminalPane pane, TerminalProgramStatusSnapshot snapshot)
     {
-        var result = new StringBuilder(text.Length);
-        foreach (var rune in text.EnumerateRunes())
+        var arrived = pane.Presentation.UpdateProgramStatus(snapshot);
+        var tab = FindTab(pane);
+        if (tab is null)
         {
-            if (Rune.GetUnicodeCategory(rune) is not (UnicodeCategory.Format or UnicodeCategory.Control))
+            return;
+        }
+
+        if (IsActive && ReferenceEquals(tab, _activeTab))
+        {
+            pane.Presentation.MarkProgramStatusSeen();
+        }
+        else if (!IsActive && _settings.ShowProgramActivityNotifications && arrived.Count > 0)
+        {
+            // Notify about the most urgent report only; QueueSystemToast also
+            // rate-limits across panes, as the protocol recommends.
+            var activity = ProgramActivity.Select([pane.Presentation]);
+            if (activity.Record is { } record && arrived.Contains(record))
             {
-                result.Append(rune.ToString());
+                var source = ProgramActivity.Sanitize(pane.Title);
+                if (!string.IsNullOrEmpty(record.Title)) source += $" — {ProgramActivity.Sanitize(record.Title)}";
+                var state = ProgramActivity.Describe(record);
+                var body = string.IsNullOrEmpty(record.Message) ? state : ProgramActivity.Sanitize(record.Message);
+                QueueSystemToast($"{source}: {state}", body);
             }
         }
 
-        return result.ToString();
+        RebuildTabs();
+    }
+
+    private static bool MarkProgramStatusSeen(TerminalTab tab)
+    {
+        var changed = false;
+        foreach (var pane in tab.Panes.Leaves())
+        {
+            changed |= pane.Presentation.MarkProgramStatusSeen();
+        }
+
+        return changed;
     }
 
     private double TabWidth()
@@ -3283,7 +3306,7 @@ public partial class MainWindow :
         CommandPaletteList.ItemsSource = _paletteMode switch
         {
             PaletteMode.Tabs => _tabCollection.Search(query, static tab => tab.Title)
-                .Select(tab => new PaletteItem(tab.Title, () =>
+                .Select(tab => new PaletteItem(TabSearchName(tab), () =>
                 {
                     ActivateTab(tab);
                     return Task.CompletedTask;
@@ -3297,6 +3320,16 @@ public partial class MainWindow :
                 : FuzzyMatcher.Rank(_paletteItems, query, static item => item.Name),
         };
         CommandPaletteList.SelectedIndex = CommandPaletteList.ItemCount > 0 ? 0 : -1;
+    }
+
+    // Like Rex's session picker, flag tabs whose programs are blocked, or have
+    // failed or finished since the user last looked at them.
+    internal static string TabSearchName(TerminalTab tab)
+    {
+        var activity = ProgramActivity.Select(tab.Panes.Leaves().Select(static pane => pane.Presentation));
+        return activity is { NeedsAttention: true, Record: { } record }
+            ? $"{tab.Title} — {ProgramActivity.Describe(record)}"
+            : tab.Title;
     }
 
     private IReadOnlyList<PaletteItem> CommandHistoryItems(string? query)

@@ -26,15 +26,52 @@ public sealed class UiTestCollection
         secondControl.Engine.Feed("\u001b]7501;state=working:app=deploy\u0007");
         var message = Convert.ToBase64String(Encoding.UTF8.GetBytes("Approve\u202e now"));
         secondControl.Engine.Feed($"\u001b]7501;state=blocked:id=prod:kind=permission:progress=40:msg={message}\u0007");
-        first.Presentation.ProgramStatus = firstControl.Engine.ProgramStatus;
-        second.Presentation.ProgramStatus = secondControl.Engine.ProgramStatus;
+        first.Presentation.UpdateProgramStatus(firstControl.Engine.ProgramStatus);
+        second.Presentation.UpdateProgramStatus(secondControl.Engine.ProgramStatus);
 
-        var indicator = Assert.IsType<TextBlock>(MainWindow.CreateProgramStatusIndicator(tab));
-        Assert.Equal("!", indicator.Text);
+        var activity = ProgramActivity.Select(tab.Panes.Leaves().Select(static pane => pane.Presentation));
+        var indicator = Assert.IsType<ProgramActivityIndicator>(MainWindow.CreateProgramStatusIndicator(activity));
+        Assert.Equal(ProgramActivityKind.Blocked, indicator.Kind);
+        Assert.Equal(40, indicator.Progress);
+        Assert.Equal("Approve now", MainWindow.ProgramActivityMessage(activity));
+        Assert.EndsWith(" — Needs approval", MainWindow.TabSearchName(tab), StringComparison.Ordinal);
         var tip = Assert.IsType<string>(ToolTip.GetTip(indicator));
-        Assert.Contains("Deploy: Blocked [prod] (deploy) (Permission) 40%: Approve now", tip);
+        Assert.Equal("Deploy: Needs approval [prod] (deploy) 40%: Approve now", tip);
         Assert.DoesNotContain("\u202e", tip, StringComparison.Ordinal);
         Assert.Equal(tip, AutomationProperties.GetName(indicator));
+
+        // Once the tab is focused its records are seen: the active tab shows
+        // nothing, while an unfocused tab keeps the blocked dot and its message.
+        first.Presentation.MarkProgramStatusSeen();
+        second.Presentation.MarkProgramStatusSeen();
+        Assert.Null(MainWindow.CreateProgramStatusIndicator(ProgramActivity.Select(
+            tab.Panes.Leaves().Select(static pane => pane.Presentation), includeWorking: false)));
+        var unfocused = ProgramActivity.Select(tab.Panes.Leaves().Select(static pane => pane.Presentation));
+        Assert.Equal(ProgramActivityKind.Blocked, unfocused.Kind);
+        Assert.Equal("Approve now", MainWindow.ProgramActivityMessage(unfocused));
+    }
+
+    [AvaloniaFact]
+    public void ProgramActivityIndicatorRendersEveryState()
+    {
+        foreach (var (kind, progress) in new (ProgramActivityKind, int?)[]
+        {
+            (ProgramActivityKind.Working, null),
+            (ProgramActivityKind.Working, 0),
+            (ProgramActivityKind.Working, 65),
+            (ProgramActivityKind.Working, 100),
+            (ProgramActivityKind.Blocked, null),
+            (ProgramActivityKind.Error, null),
+            (ProgramActivityKind.Done, null),
+        })
+        {
+            var indicator = new ProgramActivityIndicator(kind, progress, animate: true);
+            var window = new Window { Content = indicator };
+            window.Show();
+            Assert.Equal(kind == ProgramActivityKind.Working && progress is null, indicator.Animate);
+            Avalonia.Headless.AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+            window.Close();
+        }
     }
 
     [AvaloniaFact]
