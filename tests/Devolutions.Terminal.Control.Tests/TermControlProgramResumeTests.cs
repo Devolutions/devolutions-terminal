@@ -18,6 +18,11 @@ public sealed class TermControlProgramResumeTests
             Assert.Skip("This end-to-end check runs PowerShell under ConPTY.");
         }
 
+        if (Environment.IsPrivilegedProcess)
+        {
+            Assert.Skip("An elevated terminal never offers a token; see AnElevatedTerminalOffersNoToken.");
+        }
+
         Assert.Null(Environment.GetEnvironmentVariable(TerminalProgramResumeStore.TokenEnvironmentVariable));
         const string script =
             "$b = 'pid=' + $PID + ':time=' + [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() + " +
@@ -51,24 +56,18 @@ public sealed class TermControlProgramResumeTests
             Assert.Skip("This end-to-end check runs PowerShell under ConPTY.");
         }
 
-        var control = new TermControl();
-        var output = new StringBuilder();
-        try
+        await AssertNoTokenIsOfferedAsync(new TermControl());
+    }
+
+    [AvaloniaFact]
+    public async Task AnElevatedTerminalOffersNoToken()
+    {
+        if (!OperatingSystem.IsWindows() || !Environment.IsPrivilegedProcess)
         {
-            await control.StartAsync(
-                PowerShell("[Console]::Out.Write('token=[' + $env:OSC7577_TOKEN + ']'); Start-Sleep -Seconds 60"),
-                120,
-                30);
-            await WaitForAsync(() => control.Engine.Buffer.GetVisibleText().Contains("token=[", StringComparison.Ordinal)
-                ? control.Engine.Buffer.GetVisibleText()
-                : null);
-            Assert.Contains("token=[]", control.Engine.Buffer.GetVisibleText(), StringComparison.Ordinal);
-            Assert.Null(control.CaptureProgramResume());
+            Assert.Skip("This check needs an elevated test run on Windows.");
         }
-        finally
-        {
-            await control.CloseAsync();
-        }
+
+        await AssertNoTokenIsOfferedAsync(new TermControl { ProgramResumeAvailable = true });
     }
 
     [AvaloniaFact]
@@ -133,6 +132,26 @@ public sealed class TermControlProgramResumeTests
             defaults)!;
         Assert.Equal(Path.GetTempPath(), first.WorkingDirectory);
         Assert.Equal(TerminalCloseOnExitPolicy.Graceful, first.CloseOnExit);
+    }
+
+    private static async Task AssertNoTokenIsOfferedAsync(TermControl control)
+    {
+        try
+        {
+            await control.StartAsync(
+                PowerShell("[Console]::Out.Write('token=[' + $env:OSC7577_TOKEN + ']'); Start-Sleep -Seconds 60"),
+                120,
+                30);
+            await WaitForAsync(() => control.Engine.Buffer.GetVisibleText().Contains("token=[", StringComparison.Ordinal)
+                ? control.Engine.Buffer.GetVisibleText()
+                : null);
+            Assert.Contains("token=[]", control.Engine.Buffer.GetVisibleText(), StringComparison.Ordinal);
+            Assert.Null(control.CaptureProgramResume());
+        }
+        finally
+        {
+            await control.CloseAsync();
+        }
     }
 
     private static ProfileSettings PowerShell(string script) => new()
