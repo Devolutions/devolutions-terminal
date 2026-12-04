@@ -373,6 +373,7 @@ public sealed class ProfileSettings
     public bool AllowVtChecksumReport { get; set; }
     public bool AllowVtClipboardWrite { get; set; } = true;
     public bool AllowOscNotifications { get; set; }
+    public bool AllowProgramResume { get; set; } = true;
     public bool AllowKeypadMode { get; set; }
     public string DragDropDelimiter { get; set; } = " ";
     public string PathTranslationStyle { get; set; } = "none";

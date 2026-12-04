@@ -571,6 +571,7 @@ public static class SettingsLoader
             AllowVtChecksumReport = Bool(profile, "compatibility.allowDECRQCRA"),
             AllowVtClipboardWrite = Bool(profile, "compatibility.allowOSC52", true),
             AllowOscNotifications = Bool(profile, "compatibility.allowOSC777"),
+            AllowProgramResume = Bool(profile, "compatibility.allowOSC7577", true),
             AllowKeypadMode = Bool(profile, "compatibility.allowDECNKM"),
             DragDropDelimiter = String(profile, "dragDropDelimiter") ?? " ",
             PathTranslationStyle = String(profile, "pathTranslationStyle") ?? "none",
@@ -1615,6 +1616,7 @@ public static class SettingsLoader
         result["compatibility.allowDECRQCRA"] = profile.AllowVtChecksumReport;
         result["compatibility.allowOSC52"] = profile.AllowVtClipboardWrite;
         result["compatibility.allowOSC777"] = profile.AllowOscNotifications;
+        result["compatibility.allowOSC7577"] = profile.AllowProgramResume;
         result["compatibility.allowDECNKM"] = profile.AllowKeypadMode;
         result["dragDropDelimiter"] = profile.DragDropDelimiter;
         result["pathTranslationStyle"] = profile.PathTranslationStyle;

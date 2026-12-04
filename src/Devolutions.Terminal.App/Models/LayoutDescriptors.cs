@@ -22,6 +22,20 @@ public sealed class TerminalSessionDescriptor
     public bool Elevate { get; set; }
     public bool SuppressApplicationTitle { get; set; }
     public bool ReloadEnvironmentVariables { get; set; } = true;
+    // Only in persisted window layouts: what an OSC 7577 report asked to start
+    // in place of Commandline when the layout is restored.
+    public ProgramResumeDescriptor? ProgramResume { get; set; }
+}
+
+public sealed class ProgramResumeDescriptor
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public List<string> Arguments { get; set; } = [];
+    public string? WorkingDirectory { get; set; }
+    public bool WorkingDirectoryFromReport { get; set; }
+    public bool IsFirstProcess { get; set; }
+    // A record is only ever started for the user who accepted it.
+    public string User { get; set; } = string.Empty;
 }
 
 public sealed class PaneLayoutDescriptor
@@ -255,5 +269,6 @@ public static class TerminalLayoutSerializer
 [JsonSerializable(typeof(TabLayoutDescriptor))]
 [JsonSerializable(typeof(PaneLayoutDescriptor))]
 [JsonSerializable(typeof(TerminalSessionDescriptor))]
+[JsonSerializable(typeof(ProgramResumeDescriptor))]
 [JsonSerializable(typeof(PanePresentationState))]
 internal partial class TerminalLayoutJsonContext : JsonSerializerContext;

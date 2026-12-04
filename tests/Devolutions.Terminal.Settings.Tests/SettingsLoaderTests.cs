@@ -291,6 +291,29 @@ public sealed class SettingsLoaderTests
     }
 
     [Fact]
+    public void ProgramResumeIsAllowedUnlessAProfileTurnsItOff()
+    {
+        const string user = """
+            {
+                "profiles": {
+                    "list": [
+                        { "guid": "{11111111-1111-1111-1111-111111111111}", "name": "On" },
+                        { "guid": "{22222222-2222-2222-2222-222222222222}", "name": "Off", "compatibility.allowOSC7577": false }
+                    ]
+                }
+            }
+            """;
+
+        var settings = SettingsLoader.Load(Defaults, user);
+
+        Assert.True(settings.Profiles.Single(profile => profile.Name == "On").AllowProgramResume);
+        var off = settings.Profiles.Single(profile => profile.Name == "Off");
+        Assert.False(off.AllowProgramResume);
+        var reloaded = SettingsLoader.Load(Defaults, SettingsLoader.SerializeUserDocument(settings));
+        Assert.False(reloaded.Profiles.Single(profile => profile.Name == "Off").AllowProgramResume);
+    }
+
+    [Fact]
     public void EquivalentDefaultProfileGuidDoesNotWarn()
     {
         const string user = """

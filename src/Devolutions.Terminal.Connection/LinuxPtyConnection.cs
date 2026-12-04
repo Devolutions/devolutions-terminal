@@ -296,7 +296,22 @@ public sealed class LinuxPtyConnection : IRestartableTerminalConnection
         startInfo.ArgumentList.Add(Math.Clamp(options.Columns, 1, ushort.MaxValue).ToString());
         startInfo.ArgumentList.Add(Math.Clamp(options.Rows, 1, ushort.MaxValue).ToString());
         startInfo.ArgumentList.Add(options.WorkingDirectory ?? Environment.CurrentDirectory);
-        startInfo.ArgumentList.Add(options.CommandLine);
+        if (options.Arguments is { } arguments)
+        {
+            // dt-pty-host passes the extra arguments to "sh -lc" as positional
+            // parameters of the fixed bootstrap script: data, never source.
+            ArgumentVectorLaunch.Validate(arguments);
+            startInfo.ArgumentList.Add(ArgumentVectorLaunch.UnixBootstrapScript);
+            startInfo.ArgumentList.Add(ArgumentVectorLaunch.UnixBootstrapName);
+            foreach (var argument in arguments)
+            {
+                startInfo.ArgumentList.Add(argument);
+            }
+        }
+        else
+        {
+            startInfo.ArgumentList.Add(options.CommandLine);
+        }
         if (!options.InheritEnvironment)
         {
             startInfo.Environment.Clear();

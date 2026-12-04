@@ -759,21 +759,47 @@ public sealed class ConPtyConnection : IRestartableTerminalConnection, ITerminal
             nLength = Marshal.SizeOf<Kernel32.SecurityAttributes>(),
         };
         var threadSecurity = processSecurity;
-        var commandLine = WslCommandLine.Normalize(options.CommandLine);
-        if (options.Elevate)
+        // WindowsEnvironment.Create applies the profile overrides with Windows
+        // Terminal's expansion, deletion, and TEMP/TMP shortening semantics.
+        var variables = WindowsEnvironment.Create(options);
+        string? applicationName = null;
+        string commandLine;
+        if (options.Arguments is { } arguments)
         {
-            commandLine = WindowsElevation.WrapCommandLine(commandLine);
+            if (options.Elevate)
+            {
+                throw new NotSupportedException("An argument vector cannot be started elevated.");
+            }
+
+            ArgumentVectorLaunch.Validate(arguments);
+            applicationName = ArgumentVectorLaunch.ResolveWindowsProgram(
+                    arguments[0],
+                    GetVariable(variables, "PATH"),
+                    GetVariable(variables, "PATHEXT"))
+                ?? throw new FileNotFoundException(
+                    $"'{arguments[0]}' is not an .exe or .com program on PATH.", arguments[0]);
+            commandLine = ArgumentVectorLaunch.BuildWindowsCommandLine([applicationName, .. arguments.Skip(1)]);
+        }
+        else
+        {
+            commandLine = WslCommandLine.Normalize(options.CommandLine);
+            if (options.Elevate)
+            {
+                commandLine = WindowsElevation.WrapCommandLine(commandLine);
+            }
         }
 
         var commandBuffer = (commandLine + '\0').ToCharArray();
         var currentDirectory = string.IsNullOrWhiteSpace(options.WorkingDirectory)
             ? null
-            : Environment.ExpandEnvironmentVariables(options.WorkingDirectory);
-        var environment = CreateEnvironmentBlock(options);
+            : options.Arguments is null
+                ? Environment.ExpandEnvironmentVariables(options.WorkingDirectory)
+                : options.WorkingDirectory;
+        var environment = CreateEnvironmentBlock(variables);
         try
         {
             if (!Kernel32.CreateProcessW(
-                    null,
+                    applicationName,
                     ref commandBuffer[0],
                     ref processSecurity,
                     ref threadSecurity,
@@ -798,12 +824,11 @@ public sealed class ConPtyConnection : IRestartableTerminalConnection, ITerminal
         }
     }
 
-    private static nint CreateEnvironmentBlock(TerminalLaunchOptions options)
-    {
-        // WindowsEnvironment.Create applies the profile overrides with Windows
-        // Terminal's expansion, deletion, and TEMP/TMP shortening semantics.
-        var variables = WindowsEnvironment.Create(options);
+    private static string? GetVariable(IReadOnlyDictionary<string, string> variables, string name) =>
+        variables.FirstOrDefault(pair => pair.Key.Equals(name, StringComparison.OrdinalIgnoreCase)).Value;
 
+    private static nint CreateEnvironmentBlock(IReadOnlyDictionary<string, string> variables)
+    {
         var builder = new StringBuilder();
         foreach (var pair in variables)
         {

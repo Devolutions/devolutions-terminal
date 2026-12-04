@@ -640,6 +640,12 @@
             <controls:SettingsToggle AutomationProperties.Name="Allow OSC notifications" IsChecked="{Binding SelectedProfile.AllowOscNotifications}" />
           </controls:SettingsRow.Value>
         </controls:SettingsRow>
+        <controls:SettingsRow Header="Allow program resume"
+                              Description="Let programs ask to be started again when a saved layout is restored, using OSC 7577.">
+          <controls:SettingsRow.Value>
+            <controls:SettingsToggle AutomationProperties.Name="Allow program resume" IsChecked="{Binding SelectedProfile.AllowProgramResume}" />
+          </controls:SettingsRow.Value>
+        </controls:SettingsRow>
         <Border Classes="settings-card">
           <Grid ColumnDefinitions="220,*" RowDefinitions="Auto,Auto">
           <TextBlock Grid.Row="0" Classes="fieldLabel" Text="Drag/drop delimiter" />
