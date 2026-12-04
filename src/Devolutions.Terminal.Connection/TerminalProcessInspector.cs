@@ -15,8 +15,13 @@ public sealed record TerminalProcessInfo(
 
 public static partial class TerminalProcessInspector
 {
-    public static bool IsSupported =>
-        OperatingSystem.IsWindows() || OperatingSystem.IsLinux() || OperatingSystem.IsMacOS();
+    private static readonly Lazy<bool> Supported = new(static () =>
+        (OperatingSystem.IsWindows() || OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()) &&
+        // If the OS interface misbehaves here, owners go unchecked rather than all rejected.
+        TryGet(Environment.ProcessId) is { } self &&
+        self.ProcessId == Environment.ProcessId);
+
+    public static bool IsSupported => Supported.Value;
 
     // Null when the process does not exist, has exited, or cannot be read.
     public static TerminalProcessInfo? TryGet(int processId)
