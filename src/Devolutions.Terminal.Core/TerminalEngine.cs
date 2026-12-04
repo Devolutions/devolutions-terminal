@@ -103,6 +103,7 @@ public sealed class TerminalEngine : ITerminalEngine, IVtDispatch
     private bool _inBandResize;
     private readonly Stack<string> _titleStack = new(16);
     private readonly TerminalProgramStatusStore _programStatus = new();
+    private readonly TerminalProgramResumeStore _programResume = new();
 
     public TerminalEngine(int columns = 120, int rows = 30, int historySize = 9001)
     {
@@ -145,6 +146,10 @@ public sealed class TerminalEngine : ITerminalEngine, IVtDispatch
     public string Title { get; private set; } = "Devolutions Terminal";
     public string? WorkingDirectory { get; private set; }
     public TerminalProgramStatusSnapshot ProgramStatus => _programStatus.Snapshot;
+
+    // Records of OSC 7577 reports. RIS, DECSTR, screen switches, erases and
+    // OSC 133 marks leave them alone: only token-protected reports change them.
+    public TerminalProgramResumeStore ProgramResume => _programResume;
     public bool AlternateBufferActive => ReferenceEquals(_active, _alternate);
     public bool CursorVisible { get; private set; }
     public bool CursorBlinking { get; private set; }
@@ -792,6 +797,19 @@ public sealed class TerminalEngine : ITerminalEngine, IVtDispatch
 
     void IVtDispatch.OscDispatch(int command, ReadOnlySpan<byte> data, int sequenceLength)
     {
+        if (command == TerminalProgramResumeStore.Command)
+        {
+            var result = _programResume.Apply(data, sequenceLength);
+            if (result.Outcome != TerminalProgramResumeOutcome.Ignored || _programResume.Host is not null)
+            {
+                ReportDiagnostic(
+                    $"resume.{result.Outcome.ToString().ToLowerInvariant()}",
+                    result.Reason);
+            }
+
+            return;
+        }
+
         if (command == 7501 && sequenceLength <= 4096)
         {
             if (data.SequenceEqual("?"u8))

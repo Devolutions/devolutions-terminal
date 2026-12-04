@@ -64,7 +64,8 @@ public sealed class VtParser
     private readonly List<byte> _osc = [];
     private int _oscSequenceLength;
     private bool _oscHasSeparator;
-    private bool _oscIsProgramStatus;
+    // Byte limit of an OSC dispatched as raw bytes (7501, 7577); 0 for other commands.
+    private int _oscRawLimit;
     private readonly List<byte> _apc = [];
     private List<byte> _dcs = [];
     private List<byte> _dcsDispatchScratch = [];
@@ -1023,7 +1024,11 @@ public sealed class VtParser
 
     private void ProcessOsc(byte value)
     {
-        _oscSequenceLength = Math.Min(_oscSequenceLength + 1, 4097);
+        if (_oscSequenceLength < int.MaxValue)
+        {
+            _oscSequenceLength++;
+        }
+
         if (value is 0x18 or 0x1A)
         {
             _osc.Clear();
@@ -1038,7 +1043,7 @@ public sealed class VtParser
         {
             _state = State.OscEscape;
         }
-        else if (_oscIsProgramStatus && _oscSequenceLength >= 4096)
+        else if (_oscRawLimit > 0 && _oscSequenceLength >= _oscRawLimit)
         {
             _osc.Clear();
             _stringIgnoreAllowsBel = true;
@@ -1057,12 +1062,19 @@ public sealed class VtParser
             if (value == ';' && !_oscHasSeparator)
             {
                 _oscHasSeparator = true;
-                _oscIsProgramStatus = int.TryParse(
+                _oscRawLimit = int.TryParse(
                     Encoding.UTF8.GetString(CollectionsMarshal.AsSpan(_osc)),
-                    out var command) && command == 7501;
+                    out var command)
+                    ? command switch
+                    {
+                        7501 => 4096,
+                        TerminalProgramResumeStore.Command => TerminalProgramResumeStore.MaximumSequenceLength,
+                        _ => 0,
+                    }
+                    : 0;
             }
             _osc.Add(value);
-            if (_oscIsProgramStatus && _oscSequenceLength >= 4096)
+            if (_oscRawLimit > 0 && _oscSequenceLength >= _oscRawLimit)
             {
                 _osc.Clear();
                 _stringIgnoreAllowsBel = true;
@@ -1081,9 +1093,14 @@ public sealed class VtParser
     {
         var osc = CollectionsMarshal.AsSpan(_osc);
         var separator = osc.IndexOf((byte)';');
-        if (separator > 0 && osc[..separator].SequenceEqual("7501"u8))
+        if (separator > 0 &&
+            (osc[..separator].SequenceEqual("7501"u8) || osc[..separator].SequenceEqual("7577"u8)))
         {
-            _dispatch.OscDispatch(7501, osc[(separator + 1)..], _oscSequenceLength);
+            // Dispatched as the exact bytes received: OSC 7577 verifies a mac over them.
+            _dispatch.OscDispatch(
+                osc[..separator].SequenceEqual("7501"u8) ? 7501 : TerminalProgramResumeStore.Command,
+                osc[(separator + 1)..],
+                _oscSequenceLength);
             _osc.Clear();
             _state = State.Ground;
             return;
@@ -1127,7 +1144,7 @@ public sealed class VtParser
         _osc.Clear();
         _oscSequenceLength = introducerLength;
         _oscHasSeparator = false;
-        _oscIsProgramStatus = false;
+        _oscRawLimit = 0;
         _state = State.OscString;
     }
 

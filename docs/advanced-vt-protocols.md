@@ -27,7 +27,72 @@ encoded OSC 1337/ConEmu images as renderer-neutral overlay metadata.
 | `OSC 1337 ; File=... : base64 ST` | Parses inline iTerm2 image name, declared size, width, height, aspect-ratio preference, and bounded encoded bytes. Non-inline file transfers are explicitly rejected without I/O. |
 | `OSC 9 ; 4 ; st=0 ; sz=N ; base64 ST` | Parses bounded, single-part ConEmu encoded images. Multipart, malformed, size-mismatched, and oversized transfers are rejected. |
 | `OSC 7501 ; pairs ST` / `OSC 7501 ; ? ST` | Implements the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status): per-terminal records, hierarchical clear and app inheritance, bounded text and record storage, shell-prompt/process-exit cleanup, and feature detection. Display follows Rex: unfocused tabs show animated working dots, a progress pie when `progress` is given, and an amber, red, or green needs-attention dot for blocked, failed, and finished programs. Failed and finished records stop showing once the user has seen the tab (it was focused while the window was active); blocked records keep showing until the program reports otherwise. A blocked or failed program's `msg` replaces the tab title, tab search flags tabs that need attention, and a rate-limited system notification is sent when a program is blocked, fails, or finishes while the window is in the background. The indicator's tooltip identifies the pane and describes the status. `programActivity.showInTabs`, `programActivity.showMessagesInTabs`, and `programActivity.systemNotifications` (all default `true`) turn these off. |
+| `OSC 7577 ; pairs : mac=… ST` | Implements the [Program Resume Protocol](https://www.superlogical.com/rex/docs/build/program-resume) (revision 0.5). See [Program resume](#program-resume-osc-7577). |
 | `APC G control ; base64 ST` | Implements the kitty graphics protocol: direct transmission (`t=d`) of raw RGBA/RGB (`f=32`/`f=24`) and encoded (`f=100`) images, optional zlib compression (`o=z`), multi-chunk assembly (`m=`, including non-quantum base64 splits), transmit/transmit-and-display/put (`a=t/T/p`), image number addressing (`I=`), query probe (`a=q`), and deletes by active-screen all/id/placement (`a=d` with `d=a/A/i/I/p/P`). Placements honor cell sizing (`c`/`r`, aspect-preserving when one axis is given), bounded in-cell pixel offsets (`x`/`y`), partial or full source crop (`X`/`Y`/`w`/`h`), and z-index (`z<0` below text, `z>=0` above, sorted by `(z, id)`). `a=T` moves the cursor below the image unless `C=1`; `a=p` never moves it. Responds `APC G i=id[,I=num] ; OK/error ST` honoring the `q` quiet flags. |
+
+## Program resume (OSC 7577)
+
+A program tells the terminal how to start it again after DT restarts. The
+terminal verifies each report and stores a record. When DT restores a saved
+layout, each pane starts its record's command instead of the profile's command.
+
+### Token and reports
+
+- Each pty session start creates a new 32-character token from a CSPRNG. The
+  token goes into `OSC7577_TOKEN` of the first process only. DT drops any
+  `OSC7577_TOKEN` it inherited and never adds the token to `WSLENV`.
+- The token is offered only when a restore can happen: the window uses a
+  persisted first-window layout, or it is a named workspace. The profile must
+  allow it with `compatibility.allowOSC7577` (default `true`; it is also in
+  the Settings editor). Elevated profiles, and a DT running as Administrator
+  or root, never get a token.
+- The parser passes the exact received bytes to Core. Core checks the `mac`
+  first: SHA-256 over the body before `:mac=`, then `:`, then the token,
+  compared in constant time. The host computes the hash, so Core holds no
+  token and needs no cryptography. Core then checks `time` against a 60-second
+  window, and ignores a report older than the last accepted one from that pid.
+  A report that fails either check, or that does not fit in 16 KiB, is
+  ignored and changes nothing.
+- After those checks, a report with bad syntax is rejected. So is a repeated
+  key, an unknown `need`, both or neither of `argv` and `clear`, or bad
+  base64 or UTF-8. Rejected too: control characters, a relative program or
+  `cwd`, or more than 256 `argv` elements. A rejected report removes every
+  record of its pid. Unknown keys are ignored.
+- The pid must be alive, belong to the same user (Linux and macOS), and descend
+  from the first process on the pty. Ancestors with a later start time than
+  their child are reused pids and break the chain. The owner's start time is
+  stored so a reused pid does not count as the owner.
+- Records survive RIS, DECSTR, screen switches, erases and OSC 133 marks. A
+  record goes away when its owner exits, after a 2-second grace for owners
+  that exit as the terminal closes. It also goes away when the session ends
+  or restarts, or when the pane or tab is closed.
+
+### Saving and restoring
+
+- When a window closes or DT quits, each pane saves one record in
+  `programResume` of its session descriptor. DT picks the first process
+  first, then the outermost owner, then the latest report. The user name is
+  saved with it. Duplicated, torn-off and reopened tabs never carry a record.
+- At restore, DT marks the record as attempted in `state.json` before starting
+  it. A resume that crashed DT, or that never saved again, is not retried. A
+  record saved by another user, or whose directory no longer exists, starts the
+  profile's command instead.
+- Arguments are never parsed as shell source:
+  - On Windows, DT looks up the program on `PATH` of the child environment.
+    Only `.exe` and `.com` files qualify, so a `.bat` or `.cmd` file never
+    runs. DT never searches the current or application directory. It quotes
+    each argument for `CommandLineToArgvW` and passes the resolved path as
+    `lpApplicationName`.
+  - On Linux and macOS, `dt-pty-host` runs a fixed `sh -lc` script and passes
+    the arguments as positional parameters. For `bash`, `zsh`, `ksh`, `mksh`,
+    `dash` and `sh`, the script starts `$SHELL -l -i`, so startup files run
+    on the pty. Then `exec "$@"` replaces the shell with the program, so
+    aliases, functions and builtins never run in its place.
+- The restored program inherits a new token and should report again. Until it
+  reports, clears or exits, the restored record is its own. A record that was
+  not the first process returns to the profile's command when the program
+  exits, as its shell would have. So does a program that was not found (exit
+  status 126 or 127).
 
 The DCS state machine handles 7-bit and C1 entry/termination, parameter and
 intermediate collection, passthrough, CAN/SUB cancellation, and an `ESC`

@@ -335,6 +335,7 @@ public sealed class ProfileItemViewModel(ProfileSettings profile, Action changed
     public bool AllowKittyKeyboardMode { get => profile.AllowKittyKeyboardMode; set => Change(profile.AllowKittyKeyboardMode, value, v => profile.AllowKittyKeyboardMode = v); }
     public bool AllowVtClipboardWrite { get => profile.AllowVtClipboardWrite; set => Change(profile.AllowVtClipboardWrite, value, v => profile.AllowVtClipboardWrite = v); }
     public bool AllowOscNotifications { get => profile.AllowOscNotifications; set => Change(profile.AllowOscNotifications, value, v => profile.AllowOscNotifications = v); }
+    public bool AllowProgramResume { get => profile.AllowProgramResume; set => Change(profile.AllowProgramResume, value, v => profile.AllowProgramResume = v); }
     public string DragDropDelimiter { get => profile.DragDropDelimiter; set => Change(profile.DragDropDelimiter, value, v => profile.DragDropDelimiter = v); }
     public string PathTranslationStyle { get => profile.PathTranslationStyle; set => Change(profile.PathTranslationStyle, value, v => profile.PathTranslationStyle = v); }
     public string EnvironmentJson

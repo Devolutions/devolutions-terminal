@@ -32,7 +32,7 @@ public enum TerminalControlCapabilities
     Restart = 1 << 3,
 }
 
-public sealed class TermControl : Avalonia.Controls.Control
+public sealed partial class TermControl : Avalonia.Controls.Control
 {
     private static readonly DataFormat<byte[]> HtmlClipboardFormat =
         DataFormat.CreateBytesPlatformFormat(
@@ -405,21 +405,11 @@ public sealed class TermControl : Avalonia.Controls.Control
                     "Only local Windows profiles can run as Administrator through gsudo.");
             }
 
-            await connection.StartAsync(
-                new TerminalLaunchOptions
-                {
-                    CommandLine = profile.ExpandCommandline(),
-                    WorkingDirectory = profile.ExpandStartingDirectory(),
-                    Columns = columns,
-                    Rows = rows,
-                    ReloadEnvironmentVariables = profile.ReloadEnvironmentVariables,
-                    EnvironmentVariables = BuildTerminalEnvironment(profile),
-                    CloseOnExit = ToConnectionPolicy(profile.CloseOnExit),
-                    Elevate = profile.Elevate,
-                }).ConfigureAwait(true);
+            await StartSessionAsync(connection, profile, columns, rows).ConfigureAwait(true);
         }
         catch
         {
+            StopProgramResume();
             connection.OutputReceived -= OnOutput;
             connection.SessionExited -= OnSessionExited;
             connection.Faulted -= OnConnectionFaulted;
@@ -476,7 +466,12 @@ public sealed class TermControl : Avalonia.Controls.Control
             {
                 _programStatusProcessExited = false;
             }
-            await connection.RestartAsync(cancellationToken: cancellationToken).ConfigureAwait(true);
+            // A restart runs the profile's command with a new token, even
+            // when the session was running a restored program.
+            if (!await RestartSessionAsync(connection, cancellationToken).ConfigureAwait(true))
+            {
+                await connection.RestartAsync(cancellationToken: cancellationToken).ConfigureAwait(true);
+            }
         }
         catch
         {
@@ -541,6 +536,7 @@ public sealed class TermControl : Avalonia.Controls.Control
             await connection.DisposeAsync().ConfigureAwait(true);
         }
 
+        StopProgramResume();
         _rendererDisposed = true;
         _renderer.Dispose();
         _search.Dispose();
@@ -2962,6 +2958,14 @@ public sealed class TermControl : Avalonia.Controls.Control
                 return;
             }
 
+            if (TryContinueAfterResumedProgram((IRestartableTerminalConnection)sender!, exit))
+            {
+                return;
+            }
+
+            _runningResumedProgram = false;
+            // Everything the session started has ended: no record outlives it.
+            Engine.ProgramResume.Clear();
             _programStatusProcessExited = true;
             Engine.ProgramStatusProcessExited();
         }
@@ -3713,7 +3717,9 @@ public sealed class TermControl : Avalonia.Controls.Control
             _ => TerminalCloseOnExitPolicy.Automatic,
         };
 
-    private IReadOnlyDictionary<string, string?> BuildTerminalEnvironment(ProfileSettings profile)
+    private IReadOnlyDictionary<string, string?> BuildTerminalEnvironment(
+        ProfileSettings profile,
+        string? programResumeToken = null)
     {
         var environment = new Dictionary<string, string?>(
             profile.Environment,
@@ -3760,6 +3766,9 @@ public sealed class TermControl : Avalonia.Controls.Control
         }
 
         environment["WSLENV"] = wslEnvironment;
+        // The token goes to the first process on this pty only: never one
+        // inherited from DT's own environment, and never forwarded to WSL.
+        environment[TerminalProgramResumeStore.TokenEnvironmentVariable] = programResumeToken;
         return environment;
     }
 

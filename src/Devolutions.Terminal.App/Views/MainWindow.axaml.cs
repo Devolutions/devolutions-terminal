@@ -1057,6 +1057,8 @@ public partial class MainWindow :
     {
         var control = new TermControl(TerminalEngineFactory.Create(_settings, profile));
         control.ConnectionFactory = CreateConnection;
+        // OSC 7577 reports only matter when this window's layout is saved.
+        control.ProgramResumeAvailable = UsesPersistedLayout || !string.IsNullOrWhiteSpace(WindowName);
         control.InteractionOptions = TerminalInteractionOptions.FromSettings(_settings);
         control.ConfirmPasteAsync = request => _confirmationDialog.ShowAsync(
             this, "Confirm paste",
@@ -1338,7 +1340,8 @@ public partial class MainWindow :
             return;
         }
 
-        var finalLayout = _tabs.Count == 1 ? CaptureLayout() : null;
+        // Closing the last tab closes its terminals on purpose: no record survives it.
+        var finalLayout = _tabs.Count == 1 ? CaptureLayout(includeProgramResume: false) : null;
         if (tab.CustomContent is IHostedTabContent hosted)
         {
             if (!await CompleteHostedTabCloseAsync(hosted).ConfigureAwait(true)) return;
@@ -4518,14 +4521,23 @@ public partial class MainWindow :
     private static int ScrollbarWidth(ProfileSettings profile) =>
         profile.ScrollbarState.Equals("hidden", StringComparison.OrdinalIgnoreCase) ? 0 : 16;
 
-    public TerminalWindowLayoutDescriptor CaptureLayout() =>
+    public TerminalWindowLayoutDescriptor CaptureLayout() => CaptureLayout(includeProgramResume: true);
+
+    private TerminalWindowLayoutDescriptor CaptureLayout(bool includeProgramResume) =>
         new()
         {
             ActiveTabId = _activeTab is { IsSettingsTab: false } ? _activeTab.Id : null,
-            Tabs = _tabs.Where(static tab => !tab.IsSettingsTab).Select(CaptureTab).ToList(),
+            Tabs = _tabs
+                .Where(static tab => !tab.IsSettingsTab)
+                .Select(tab => CaptureTab(tab, includeProgramResume))
+                .ToList(),
         };
 
-    private TabLayoutDescriptor CaptureTab(TerminalTab tab) =>
+    // Program-resume records go only into saved window layouts: a duplicated,
+    // torn-off or reopened tab starts its profile's command.
+    private static TabLayoutDescriptor CaptureTab(TerminalTab tab) => CaptureTab(tab, includeProgramResume: false);
+
+    private static TabLayoutDescriptor CaptureTab(TerminalTab tab, bool includeProgramResume) =>
         new()
         {
             TabId = tab.Id,
@@ -4534,24 +4546,25 @@ public partial class MainWindow :
             Title = tab.Title,
             CustomTitle = tab.CustomTitle,
             Color = tab.Color,
-            Root = CapturePaneNode(tab.Panes.Root ??
-                throw new InvalidOperationException("Cannot capture an empty tab.")),
+            Root = CapturePaneNode(
+                tab.Panes.Root ?? throw new InvalidOperationException("Cannot capture an empty tab."),
+                includeProgramResume),
         };
 
-    private static PaneLayoutDescriptor CapturePaneNode(PaneNode<TerminalPane> node) =>
+    private static PaneLayoutDescriptor CapturePaneNode(PaneNode<TerminalPane> node, bool includeProgramResume) =>
         node switch
         {
             PaneLeaf<TerminalPane> leaf => new()
             {
-                Session = CloneSession(leaf.Content.Session),
+                Session = CaptureSession(leaf.Content, includeProgramResume),
                 Presentation = ClonePresentation(leaf.Content.Presentation),
             },
             PaneSplit<TerminalPane> split => new()
             {
                 Orientation = split.Orientation,
                 Ratio = split.Ratio,
-                First = CapturePaneNode(split.First),
-                Second = CapturePaneNode(split.Second),
+                First = CapturePaneNode(split.First, includeProgramResume),
+                Second = CapturePaneNode(split.Second, includeProgramResume),
             },
             _ => throw new InvalidOperationException("Unknown pane node."),
         };
@@ -4599,7 +4612,7 @@ public partial class MainWindow :
         ApplyPersistedWindowState(windowState);
         foreach (var descriptor in layout.Tabs)
         {
-            await RestoreTabAsync(descriptor).ConfigureAwait(true);
+            await RestoreTabAsync(descriptor, resumePrograms: true).ConfigureAwait(true);
         }
 
         if (layout.ActiveTabId is { } activeId &&
@@ -4670,7 +4683,8 @@ public partial class MainWindow :
 
     private async Task<TerminalTab> RestoreTabAsync(
         TabLayoutDescriptor descriptor,
-        bool regenerateIdentities = false)
+        bool regenerateIdentities = false,
+        bool resumePrograms = false)
     {
         ArgumentNullException.ThrowIfNull(descriptor);
         if (_isClosed || _closeConfirmationPending || _applicationClosePending)
@@ -4703,7 +4717,7 @@ public partial class MainWindow :
         }
 
         var sessions = new Dictionary<Guid, TerminalPane>();
-        var root = RestorePaneNode(descriptor.Root, sessions, regenerateIdentities);
+        var root = RestorePaneNode(descriptor.Root, sessions, regenerateIdentities, resumePrograms);
         var activePane = sessions.GetValueOrDefault(descriptor.ActiveSessionId) ?? sessions.Values.First();
         var zoomedPane = descriptor.ZoomedSessionId is { } zoomedId
             ? sessions.GetValueOrDefault(zoomedId)
@@ -4743,7 +4757,8 @@ public partial class MainWindow :
     private PaneNode<TerminalPane> RestorePaneNode(
         PaneLayoutDescriptor descriptor,
         IDictionary<Guid, TerminalPane> sessions,
-        bool regenerateIdentities)
+        bool regenerateIdentities,
+        bool resumePrograms)
     {
         if (descriptor.Session is { } savedSession)
         {
@@ -4767,6 +4782,14 @@ public partial class MainWindow :
             profile.IseLoadProfiles = session.IseLoadProfiles;
             profile.IseColorTheme = session.IseColorTheme;
             var pane = CreatePane(profile, session, ClonePresentation(descriptor.Presentation));
+            if (resumePrograms &&
+                session.Kind == ProfileKind.Terminal &&
+                savedSession.ProgramResume is { } programResume &&
+                TryClaimProgramResume(programResume))
+            {
+                pane.Control.PendingProgramResume = ProgramResumeLayout.ToRecord(programResume);
+            }
+
             sessions.Add(savedSession.SessionId, pane);
 
             return new PaneLeaf<TerminalPane>(pane);
@@ -4780,8 +4803,8 @@ public partial class MainWindow :
         return new PaneSplit<TerminalPane>(
             descriptor.Orientation.Value,
             descriptor.Ratio,
-            RestorePaneNode(descriptor.First, sessions, regenerateIdentities),
-            RestorePaneNode(descriptor.Second, sessions, regenerateIdentities));
+            RestorePaneNode(descriptor.First, sessions, regenerateIdentities, resumePrograms),
+            RestorePaneNode(descriptor.Second, sessions, regenerateIdentities, resumePrograms));
     }
 
     private static TerminalSessionDescriptor CreateSessionDescriptor(ProfileSettings profile) =>
@@ -4820,6 +4843,54 @@ public partial class MainWindow :
             SuppressApplicationTitle = session.SuppressApplicationTitle,
             ReloadEnvironmentVariables = session.ReloadEnvironmentVariables,
         };
+
+    private static TerminalSessionDescriptor CaptureSession(TerminalPane pane, bool includeProgramResume)
+    {
+        var session = CloneSession(pane.Session);
+        if (includeProgramResume && session.Kind == ProfileKind.Terminal)
+        {
+            session.ProgramResume = ProgramResumeLayout.ToDescriptor(pane.Control.CaptureProgramResume());
+        }
+
+        return session;
+    }
+
+    // Each saved record starts at most once: it is marked before it starts, so
+    // a resume that crashes DT is not retried at the next launch.
+    private bool TryClaimProgramResume(ProgramResumeDescriptor programResume)
+    {
+        if (!ProgramResumeLayout.CanResume(programResume))
+        {
+            return false;
+        }
+
+        var claimed = false;
+        try
+        {
+            _stateStore.Update(data =>
+            {
+                var attempted = data.AttemptedProgramResumes ??= [];
+                if (attempted.Contains(programResume.Id))
+                {
+                    return;
+                }
+
+                attempted.Add(programResume.Id);
+                if (attempted.Count > ProgramResumeLayout.MaximumAttemptedRecords)
+                {
+                    attempted.RemoveRange(0, attempted.Count - ProgramResumeLayout.MaximumAttemptedRecords);
+                }
+
+                claimed = true;
+            });
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+
+        return claimed;
+    }
 
     private static PanePresentationState ClonePresentation(PanePresentationState presentation) =>
         new()
