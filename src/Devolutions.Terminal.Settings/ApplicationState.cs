@@ -30,6 +30,9 @@ public sealed class ApplicationStateData
     public Dictionary<string, WindowLayoutState> PersistedWorkspaces { get; set; } =
         new(StringComparer.Ordinal);
     public bool SshFolderGenerated { get; set; }
+    // Saved program-resume records already started once: a resume that
+    // crashed the terminal, or never got to save again, is not retried.
+    public List<Guid>? AttemptedProgramResumes { get; set; } = [];
 }
 
 public sealed class ApplicationStateStore

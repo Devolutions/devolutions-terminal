@@ -41,8 +41,8 @@ static void resize_pty(int master, unsigned columns, unsigned rows, unsigned xpi
 }
 
 int main(int argc, char **argv) {
-    if (argc != 5) {
-        fprintf(stderr, "usage: dt-pty-host <columns> <rows> <cwd> <command>\n");
+    if (argc < 5) {
+        fprintf(stderr, "usage: dt-pty-host <columns> <rows> <cwd> <command> [<$0> <args>...]\n");
         return 64;
     }
 
@@ -71,7 +71,18 @@ int main(int argc, char **argv) {
             _exit(72);
         }
 
-        execl("/bin/sh", "sh", "-lc", argv[4], (char *)NULL);
+        /* Extra arguments become $0, $1... of the command: data the shell never parses. */
+        char **shell_argv = calloc((size_t)argc - 1, sizeof(char *));
+        if (shell_argv == NULL) {
+            perror("calloc");
+            _exit(127);
+        }
+        shell_argv[0] = "sh";
+        shell_argv[1] = "-lc";
+        for (int index = 4; index < argc; index++) {
+            shell_argv[index - 2] = argv[index];
+        }
+        execv("/bin/sh", shell_argv);
         perror("exec");
         _exit(127);
     }

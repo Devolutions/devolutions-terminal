@@ -46,6 +46,7 @@ public interface ITerminalEngine : IDisposable
     string Title { get; }
     string? WorkingDirectory { get; }
     TerminalProgramStatusSnapshot ProgramStatus { get; }
+    TerminalProgramResumeStore ProgramResume { get; }
     bool AlternateBufferActive { get; }
     bool CursorVisible { get; }
     bool CursorBlinking { get; }

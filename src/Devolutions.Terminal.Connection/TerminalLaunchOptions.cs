@@ -4,6 +4,15 @@ public sealed record TerminalLaunchOptions
 {
     public required string CommandLine { get; init; }
 
+    /// <summary>
+    /// When set, the connection starts this argument vector and
+    /// <see cref="CommandLine"/> only describes the session. Each element
+    /// reaches the program as one unchanged argument and is never parsed as
+    /// shell source. Element 0 is an absolute path, or a bare name looked up
+    /// on PATH of the environment the program starts in.
+    /// </summary>
+    public IReadOnlyList<string>? Arguments { get; init; }
+
     public string? WorkingDirectory { get; init; }
 
     public int Columns { get; init; } = 80;
