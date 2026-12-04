@@ -14,6 +14,7 @@ $tests = [ordered]@{
         'PortableIseHandshakeTests.'
         'PortableIseProtocolTests.'
         'PortableIseProcessTests.'
+        'PortableIseSettingsSaveTests.'
         'PortableIseCoreTests.PersistenceLeaseContentionPreservesFirstOwnerAndLockBytes'
         'PortableIseCoreTests.ReleasedRecoveryPreservesDirtyDraftFields'
         'PortableIseCoreTests.LiveRecoveryRecordsOwnProcessButIsNotEligibleUntilReleased'

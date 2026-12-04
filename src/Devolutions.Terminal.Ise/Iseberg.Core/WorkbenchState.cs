@@ -63,7 +63,7 @@ public sealed class WorkbenchStateStore(string? path = null)
     public async Task<WorkbenchState?> LoadAsync()
     {
         if (!File.Exists(Path)) return null;
-        var state = JsonSerializer.Deserialize(await File.ReadAllTextAsync(Path), IseJsonContext.Default.WorkbenchState)
+        var state = JsonSerializer.Deserialize(await AtomicFile.ReadAllTextAsync(Path), IseJsonContext.Default.WorkbenchState)
             ?? throw new InvalidDataException("The saved workbench configuration is empty.");
         state.Validate();
         return state.OwnerIsRunning() ? null : state;
@@ -73,16 +73,8 @@ public sealed class WorkbenchStateStore(string? path = null)
     {
         state.Validate();
         Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path)!);
-        var temporary = Path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
-        {
-            var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
-            if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-            await using (var stream = new FileStream(temporary, options))
-                await JsonSerializer.SerializeAsync(stream, state, IseJsonContext.Default.WorkbenchState);
-            File.Move(temporary, Path, overwrite: true);
-        }
-        finally { File.Delete(temporary); }
+        await AtomicFile.WriteAsync(Path,
+            JsonSerializer.SerializeToUtf8Bytes(state, IseJsonContext.Default.WorkbenchState), ownerOnly: true);
     }
 }
 

@@ -41,7 +41,7 @@ public sealed class UserSettings
     {
         path ??= SettingsPath;
         if (!File.Exists(path)) return new();
-        var json = await File.ReadAllTextAsync(path);
+        var json = await AtomicFile.ReadAllTextAsync(path);
         var settings = JsonSerializer.Deserialize(json, IseJsonContext.Default.UserSettings)
             ?? throw new InvalidDataException("The settings file is empty.");
         settings.Normalize();
@@ -93,14 +93,10 @@ public sealed class UserSettings
     public async Task SaveAsync(string? path = null)
     {
         path ??= SettingsPath;
+        // Serialize before waiting: callers save the live settings and may change them afterwards.
+        var contents = JsonSerializer.SerializeToUtf8Bytes(this, IseJsonContext.Default.UserSettings);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
-        {
-            await File.WriteAllTextAsync(temporary, JsonSerializer.Serialize(this, IseJsonContext.Default.UserSettings));
-            File.Move(temporary, path, overwrite: true);
-        }
-        finally { if (File.Exists(temporary)) File.Delete(temporary); }
+        await AtomicFile.WriteAsync(path, contents);
     }
 }
 

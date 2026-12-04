@@ -25,7 +25,7 @@ public sealed class ThemeFile
 
     public static async Task<ThemeFile> LoadAsync(string path)
     {
-        var json = await File.ReadAllTextAsync(path);
+        var json = await AtomicFile.ReadAllTextAsync(path);
         using var document = JsonDocument.Parse(json);
         if (document.RootElement.ValueKind != JsonValueKind.Object ||
             !document.RootElement.TryGetProperty("Theme", out var content) || content.ValueKind != JsonValueKind.Object ||
@@ -40,12 +40,6 @@ public sealed class ThemeFile
     public async Task SaveAsync(string path)
     {
         Validate();
-        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
-        {
-            await File.WriteAllTextAsync(temporary, JsonSerializer.Serialize(this, IseJsonContext.Default.ThemeFile));
-            File.Move(temporary, path, overwrite: true);
-        }
-        finally { File.Delete(temporary); }
+        await AtomicFile.WriteAsync(path, JsonSerializer.SerializeToUtf8Bytes(this, IseJsonContext.Default.ThemeFile));
     }
 }
