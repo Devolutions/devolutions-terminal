@@ -21,19 +21,10 @@ public sealed class ScriptRecovery(string? directory = null)
             Directory.CreateDirectory(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             File.SetUnixFileMode(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
-        var path = SnapshotPath(id);
-        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
-        {
-            var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
-            if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-            await using (var stream = new FileStream(temporary, options))
-                await JsonSerializer.SerializeAsync(stream, new RecoveredScript(id, file.Name, file.Path, file.Text,
-                    released ? 0 : ownerProcessId, ownerStartedUtc, file.EncodingChoice, sessionName),
-                    IseJsonContext.Default.RecoveredScript);
-            File.Move(temporary, path, overwrite: true);
-        }
-        finally { File.Delete(temporary); }
+        var contents = JsonSerializer.SerializeToUtf8Bytes(new RecoveredScript(id, file.Name, file.Path, file.Text,
+            released ? 0 : ownerProcessId, ownerStartedUtc, file.EncodingChoice, sessionName),
+            IseJsonContext.Default.RecoveredScript);
+        await AtomicFile.WriteAsync(SnapshotPath(id), contents, ownerOnly: true);
     }
 
     public async Task<IReadOnlyList<RecoveredScript>> ReadAsync()
