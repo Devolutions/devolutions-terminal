@@ -884,6 +884,24 @@
             <controls:SettingsToggle IsEnabled="{Binding CanShowAdminShield}" AutomationProperties.Name="Show admin shield" IsChecked="{Binding ShowAdminShield}" />
           </controls:SettingsRow.Value>
         </controls:SettingsRow>
+        <controls:SettingsRow Header="Show program activity in tabs"
+                              Description="Show working dots, progress pies, and needs-attention dots for programs that report their status.">
+          <controls:SettingsRow.Value>
+            <controls:SettingsToggle AutomationProperties.Name="Show program activity in tabs" IsChecked="{Binding ShowProgramActivityInTabs}" />
+          </controls:SettingsRow.Value>
+        </controls:SettingsRow>
+        <controls:SettingsRow Header="Show program messages in tabs"
+                              Description="Replace the tab title with the program's message while it is blocked or has failed.">
+          <controls:SettingsRow.Value>
+            <controls:SettingsToggle IsEnabled="{Binding ShowProgramActivityInTabs}" AutomationProperties.Name="Show program messages in tabs" IsChecked="{Binding ShowProgramActivityMessagesInTabs}" />
+          </controls:SettingsRow.Value>
+        </controls:SettingsRow>
+        <controls:SettingsRow Header="Program activity notifications"
+                              Description="Send a system notification when a program is blocked, fails, or finishes while the window is in the background.">
+          <controls:SettingsRow.Value>
+            <controls:SettingsToggle AutomationProperties.Name="Program activity notifications" IsChecked="{Binding ShowProgramActivityNotifications}" />
+          </controls:SettingsRow.Value>
+        </controls:SettingsRow>
         <controls:SettingsRow Header="Enable color selection"
                               Description="Allow selecting text and picking its color in the terminal.">
           <controls:SettingsRow.Value>

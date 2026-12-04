@@ -891,6 +891,9 @@ public sealed class ExtensionsSettingsViewModel(AppSettings settings, Action cha
     public bool MinimizeToNotificationArea { get => settings.MinimizeToNotificationArea; set => Change(settings.MinimizeToNotificationArea, value, v => settings.MinimizeToNotificationArea = v); }
     public bool ShowAdminShield { get => settings.ShowAdminShield; set => Change(settings.ShowAdminShield, value, v => settings.ShowAdminShield = v); }
     public bool CanShowAdminShield => OperatingSystem.IsWindows();
+    public bool ShowProgramActivityInTabs { get => settings.ShowProgramActivityInTabs; set => Change(settings.ShowProgramActivityInTabs, value, v => settings.ShowProgramActivityInTabs = v); }
+    public bool ShowProgramActivityMessagesInTabs { get => settings.ShowProgramActivityMessagesInTabs; set => Change(settings.ShowProgramActivityMessagesInTabs, value, v => settings.ShowProgramActivityMessagesInTabs = v); }
+    public bool ShowProgramActivityNotifications { get => settings.ShowProgramActivityNotifications; set => Change(settings.ShowProgramActivityNotifications, value, v => settings.ShowProgramActivityNotifications = v); }
     public bool EnableColorSelection { get => settings.EnableColorSelection; set => Change(settings.EnableColorSelection, value, v => settings.EnableColorSelection = v); }
     public bool EnableShellCompletionMenu { get => settings.EnableShellCompletionMenu; set => Change(settings.EnableShellCompletionMenu, value, v => settings.EnableShellCompletionMenu = v); }
     public string SearchWebDefaultQueryUrl { get => settings.SearchWebDefaultQueryUrl; set => Change(settings.SearchWebDefaultQueryUrl, value, v => settings.SearchWebDefaultQueryUrl = v); }

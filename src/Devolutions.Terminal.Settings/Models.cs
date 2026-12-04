@@ -177,6 +177,9 @@ public sealed class AppSettings
     public bool MinimizeToNotificationArea { get; set; }
     public List<string> SafeUriSchemes { get; set; } = [];
     public bool ShowAdminShield { get; set; } = true;
+    public bool ShowProgramActivityInTabs { get; set; } = true;
+    public bool ShowProgramActivityMessagesInTabs { get; set; } = true;
+    public bool ShowProgramActivityNotifications { get; set; } = true;
     public bool EnableShellCompletionMenu { get; set; }
     public bool EnableUnfocusedAcrylic { get; set; } = true;
     public List<NewTabMenuEntry> NewTabMenu { get; set; } =

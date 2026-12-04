@@ -26,6 +26,42 @@ public sealed class PanePresentationState
     [JsonIgnore]
     public TerminalProgramStatusSnapshot? ProgramStatus { get; set; }
 
+    // Records compare by value, so a program repeating an identical report
+    // stays seen, while any change to state, progress, or text is new.
+    private readonly HashSet<TerminalProgramStatusRecord> _seenProgramStatus = [];
+
+    public bool IsProgramStatusSeen(TerminalProgramStatusRecord record) => _seenProgramStatus.Contains(record);
+
+    /// <summary>
+    /// Stores a new program status snapshot and returns the attention records
+    /// (blocked, error, done) it introduced, so callers can notify about them.
+    /// </summary>
+    public IReadOnlyList<TerminalProgramStatusRecord> UpdateProgramStatus(TerminalProgramStatusSnapshot snapshot)
+    {
+        var previous = ProgramStatus;
+        ProgramStatus = snapshot;
+        _seenProgramStatus.RemoveWhere(record =>
+            !snapshot.Records.TryGetValue(record.Id, out var current) || current != record);
+        return snapshot.Records.Values
+            .Where(record => record.State is TerminalProgramState.Blocked or TerminalProgramState.Error or TerminalProgramState.Done &&
+                (previous is null || !previous.Records.TryGetValue(record.Id, out var old) || old != record))
+            .OrderBy(static record => record.Id, StringComparer.Ordinal)
+            .ToArray();
+    }
+
+    /// <summary>Marks every current record as seen by the user.</summary>
+    /// <returns>True when a record changed from unseen to seen.</returns>
+    public bool MarkProgramStatusSeen()
+    {
+        var changed = false;
+        foreach (var record in ProgramStatus?.Records.Values ?? [])
+        {
+            changed |= _seenProgramStatus.Add(record);
+        }
+
+        return changed;
+    }
+
     public void SetProgress(TerminalProgressState state, double value = 0)
     {
         ProgressState = state;
