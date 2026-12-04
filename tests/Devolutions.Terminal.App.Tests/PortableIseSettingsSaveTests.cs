@@ -3,7 +3,7 @@ using Xunit;
 
 namespace Devolutions.Terminal.App.Tests;
 
-public sealed class IseSettingsSaveTests : IDisposable
+public sealed class PortableIseSettingsSaveTests : IDisposable
 {
     private readonly DirectoryInfo directory = Directory.CreateTempSubdirectory("dt-ise-settings-");
 
