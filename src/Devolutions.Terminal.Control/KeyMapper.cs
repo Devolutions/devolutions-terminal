@@ -277,7 +277,7 @@ public static class KeyMapper
         var textKey = codepoint == 0;
         if (textKey)
         {
-            codepoint = KittyTextBaseCodepoint(key, physicalKey, keySymbol);
+            codepoint = KittyTextBaseCodepoint(key, modifiers, physicalKey, keySymbol);
         }
 
         if (codepoint == 0)
@@ -528,6 +528,7 @@ public static class KeyMapper
 
     private static int KittyTextBaseCodepoint(
         Key key,
+        KeyModifiers modifiers,
         PhysicalKey physicalKey,
         string? keySymbol)
     {
@@ -539,6 +540,18 @@ public static class KeyMapper
         if (key is >= Key.D0 and <= Key.D9)
         {
             return '0' + key - Key.D0;
+        }
+
+        // A key that types a non-ASCII character in the active layout ("ç" on the
+        // Portuguese layout) reports that character, never the US character at its
+        // position (";"). With Shift only a letter is known unshifted: its lowercase.
+        if (!modifiers.HasFlag(KeyModifiers.Control) &&
+            TrySingleRune(keySymbol, out var layoutRune) &&
+            layoutRune.Value > 0x7F &&
+            IsKittyText(layoutRune) &&
+            (!modifiers.HasFlag(KeyModifiers.Shift) || Rune.IsLetter(layoutRune)))
+        {
+            return Rune.ToLowerInvariant(layoutRune).Value;
         }
 
         var physicalCodepoint = physicalKey switch
@@ -760,6 +773,27 @@ public static class KeyMapper
         }
 
         return char.ToLowerInvariant(letter).ToString();
+    }
+
+    // Windows reports AltGr as Ctrl+Alt. A Ctrl+Alt key that types a character
+    // (AltGr+8 is "[" on the Portuguese layout) is that character, not a chord;
+    // a real Ctrl+Alt chord types nothing, so it has no symbol and is kept.
+    public static KeyModifiers NormalizeAltGrModifiers(
+        KeyModifiers modifiers,
+        string? keySymbol,
+        bool altGrIsCtrlAlt)
+    {
+        const KeyModifiers ctrlAlt = KeyModifiers.Control | KeyModifiers.Alt;
+        if (!altGrIsCtrlAlt ||
+            (modifiers & ctrlAlt) != ctrlAlt ||
+            modifiers.HasFlag(KeyModifiers.Meta) ||
+            !TrySingleRune(keySymbol, out var rune) ||
+            !IsKittyText(rune))
+        {
+            return modifiers;
+        }
+
+        return modifiers & ~ctrlAlt;
     }
 
     private static int KittyModifiers(KeyModifiers modifiers) =>

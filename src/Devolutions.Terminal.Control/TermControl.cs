@@ -2271,6 +2271,13 @@ public sealed partial class TermControl : Avalonia.Controls.Control
                            !mode.Win32InputMode;
         keySymbol = KeyMapper.NormalizeOptionAsMetaSymbol(key, modifiers, keySymbol, optionAsMeta);
         keySymbol = KeyMapper.NormalizeAltLetterSymbol(key, modifiers, keySymbol);
+        // Win32 input mode sends AltGr as the key record ConPTY expects; every
+        // other encoding would turn AltGr+8 into Ctrl+Alt+8 instead of "[".
+        if (!(mode.Win32InputMode && mode.KittyFlags == KittyKeyboardFlags.None))
+        {
+            modifiers = KeyMapper.NormalizeAltGrModifiers(modifiers, keySymbol, OperatingSystem.IsWindows());
+        }
+
         if (AwaitsTextInWin32Mode(key, modifiers, keySymbol, mode))
         {
             // Win32 input mode: a key that types text is sent when its text arrives

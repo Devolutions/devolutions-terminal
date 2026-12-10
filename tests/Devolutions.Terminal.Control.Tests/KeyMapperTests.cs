@@ -403,6 +403,44 @@ public sealed class KeyMapperTests
         Assert.Null(KeyMapper.ToVt(key, modifiers, physicalKey, symbol, agentMode));
     }
 
+    // Kitty's key code is the key in the active layout. A key whose symbol is a
+    // non-ASCII letter ('ç' on the Portuguese layout, at the US ';' position)
+    // must not report the US character of its position: Alt+ç is not Alt+;.
+    [Theory]
+    [InlineData(KeyModifiers.Alt, "ç", "\u001b[231;3u")]
+    [InlineData(KeyModifiers.Alt | KeyModifiers.Shift, "Ç", "\u001b[231;4u")]
+    public void KittyUsesLayoutLetterForNonAsciiKeys(
+        KeyModifiers modifiers,
+        string symbol,
+        string expected)
+    {
+        var agentMode = new TerminalInputMode(
+            true, false, false, KittyKeyboardFlags.DisambiguateEscapeCodes, 2, true);
+
+        Assert.Equal(
+            expected,
+            KeyMapper.ToVt(Key.Oem3, modifiers, PhysicalKey.Semicolon, symbol, agentMode));
+    }
+
+    // Windows reports AltGr as Ctrl+Alt. A Ctrl+Alt key that types a character
+    // (AltGr+8 is '[' on the Portuguese layout) is that character; a real
+    // Ctrl+Alt chord types nothing, so Avalonia gives it no symbol.
+    [Theory]
+    [InlineData(KeyModifiers.Control | KeyModifiers.Alt, "[", true, KeyModifiers.None)]
+    [InlineData(KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Shift, "Ä", true, KeyModifiers.Shift)]
+    [InlineData(KeyModifiers.Control | KeyModifiers.Alt, null, true, KeyModifiers.Control | KeyModifiers.Alt)]
+    [InlineData(KeyModifiers.Control | KeyModifiers.Alt, "\u001b", true, KeyModifiers.Control | KeyModifiers.Alt)]
+    [InlineData(KeyModifiers.Control | KeyModifiers.Alt, "[", false, KeyModifiers.Control | KeyModifiers.Alt)]
+    [InlineData(KeyModifiers.Alt, "[", true, KeyModifiers.Alt)]
+    public void AltGrTextDropsCtrlAndAlt(
+        KeyModifiers modifiers,
+        string? symbol,
+        bool altGrIsCtrlAlt,
+        KeyModifiers expected)
+    {
+        Assert.Equal(expected, KeyMapper.NormalizeAltGrModifiers(modifiers, symbol, altGrIsCtrlAlt));
+    }
+
     [Fact]
     public void ModifyOtherKeysSendsUnmodifiedEnterAsCarriageReturn()
     {

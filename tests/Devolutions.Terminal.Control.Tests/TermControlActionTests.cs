@@ -153,6 +153,37 @@ public sealed class TermControlActionTests
     }
 
     [Fact]
+    public void AltGrBracketIsTextUnderKitty()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        // Portuguese layout, AltGr+8, in the mode Claude Code and Copilot CLI ask
+        // for: the program must get '[', not Ctrl+Alt+8 (ESC[56;7u).
+        var control = new TermControl();
+        var agentMode = new TerminalInputMode(
+            true, false, false, KittyKeyboardFlags.DisambiguateEscapeCodes, 2, true);
+
+        Assert.Null(control.ProcessKeyDownInput(
+            Key.D8, KeyModifiers.Control | KeyModifiers.Alt, PhysicalKey.Digit8, "[", agentMode));
+        Assert.Equal("[", control.ProcessTextInput("[", agentMode));
+    }
+
+    [Fact]
+    public void AltGrInWin32InputModeStillSendsTheKeyRecord()
+    {
+        var control = new TermControl();
+        var win32 = new TerminalInputMode(true, false, false, KittyKeyboardFlags.None, 0, true);
+
+        Assert.Equal(
+            "\u001b[56;0;91;1;10;1_",
+            control.ProcessKeyDownInput(
+                Key.D8, KeyModifiers.Control | KeyModifiers.Alt, PhysicalKey.Digit8, "[", win32));
+    }
+
+    [Fact]
     public void EncodedKeyWithoutTextInputCannotSuppressALaterKey()
     {
         var control = new TermControl();
