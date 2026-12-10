@@ -89,9 +89,14 @@ public static class KeyMapper
         var alt = modifiers.HasFlag(KeyModifiers.Alt);
         var shift = modifiers.HasFlag(KeyModifiers.Shift);
 
+        // xterm sends a key with neither Ctrl, Alt nor Meta as its text at every
+        // modifyOtherKeys level (Shift is already in the symbol). Encoding it here
+        // would mark the key handled, so a dead key's composed text ('´' then 'e'
+        // is 'é') would never arrive, and every letter would reach the program as
+        // an escape sequence it has to decode.
         if (TrySingleRune(keySymbol, out var textRune) &&
             mode.ModifyOtherKeys > 0 &&
-            (mode.ModifyOtherKeys == 2 || ctrl || alt))
+            (ctrl || alt || (mode.ModifyOtherKeys == 2 && modifiers.HasFlag(KeyModifiers.Meta))))
         {
             return string.Create(
                 CultureInfo.InvariantCulture,

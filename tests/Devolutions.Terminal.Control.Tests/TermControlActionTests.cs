@@ -133,6 +133,26 @@ public sealed class TermControlActionTests
     }
 
     [Fact]
+    public void DeadKeyComposesUnderModifyOtherKeys()
+    {
+        // Portuguese layout, '´' then 'e', in the mode Claude Code and Copilot
+        // CLI ask for: the program must get 'é' once, as text.
+        var control = new TermControl();
+        var agentMode = new TerminalInputMode(
+            true, false, false, KittyKeyboardFlags.DisambiguateEscapeCodes, 2, true);
+
+        Assert.Null(control.ProcessKeyDownInput(
+            Key.OemSemicolon, KeyModifiers.None, PhysicalKey.BracketRight, "´", agentMode));
+        Assert.Null(control.ProcessKeyDownInput(
+            Key.E, KeyModifiers.None, PhysicalKey.E, "e", agentMode));
+        Assert.Equal("é", control.ProcessTextInput("é", agentMode));
+
+        Assert.Null(control.ProcessKeyDownInput(
+            Key.Oem3, KeyModifiers.None, PhysicalKey.Semicolon, "ç", agentMode));
+        Assert.Equal("ç", control.ProcessTextInput("ç", agentMode));
+    }
+
+    [Fact]
     public void EncodedKeyWithoutTextInputCannotSuppressALaterKey()
     {
         var control = new TermControl();

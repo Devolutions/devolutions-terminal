@@ -378,6 +378,51 @@ public sealed class KeyMapperTests
         Assert.Equal("\u001b[65;0;1;0;8;2_", win32Release);
     }
 
+    // The mode Claude Code and Copilot CLI ask for under ConPTY: kitty
+    // disambiguate, modifyOtherKeys level 2 and win32-input-mode at once.
+    // Keys with neither Ctrl, Alt nor Meta are text in xterm at every
+    // modifyOtherKeys level: encoding them as "CSI 27;1;<rune>~" marks the key
+    // handled, so the composed text never arrives (dead keys: '´' then 'e'
+    // reach the program as two keys, never 'é'), and a program that decodes
+    // only ASCII drops 'ç' altogether.
+    [Theory]
+    [InlineData(Key.Oem3, KeyModifiers.None, PhysicalKey.Semicolon, "ç")]
+    [InlineData(Key.OemSemicolon, KeyModifiers.None, PhysicalKey.BracketRight, "´")]
+    [InlineData(Key.OemQuestion, KeyModifiers.Shift, PhysicalKey.Backslash, "^")]
+    [InlineData(Key.E, KeyModifiers.None, PhysicalKey.E, "e")]
+    [InlineData(Key.A, KeyModifiers.Shift, PhysicalKey.A, "A")]
+    public void ModifyOtherKeysLeavesUnmodifiedTextKeysToTextInput(
+        Key key,
+        KeyModifiers modifiers,
+        PhysicalKey physicalKey,
+        string symbol)
+    {
+        var agentMode = new TerminalInputMode(
+            true, false, false, KittyKeyboardFlags.DisambiguateEscapeCodes, 2, true);
+
+        Assert.Null(KeyMapper.ToVt(key, modifiers, physicalKey, symbol, agentMode));
+    }
+
+    [Fact]
+    public void ModifyOtherKeysSendsUnmodifiedEnterAsCarriageReturn()
+    {
+        var agentMode = new TerminalInputMode(
+            true, false, false, KittyKeyboardFlags.DisambiguateEscapeCodes, 2, true);
+
+        Assert.Equal("\r", KeyMapper.ToVt(Key.Return, KeyModifiers.None, PhysicalKey.Enter, "\r", agentMode));
+    }
+
+    [Fact]
+    public void ModifyOtherKeysStillEncodesAltTextKeys()
+    {
+        var modifyOtherKeys = new TerminalInputMode(
+            true, false, false, KittyKeyboardFlags.None, 2, false);
+
+        Assert.Equal(
+            "\u001b[27;3;231~",
+            KeyMapper.ToVt(Key.Oem3, KeyModifiers.Alt, PhysicalKey.Semicolon, "ç", modifyOtherKeys));
+    }
+
     [Fact]
     public void Win32EnterWithoutSymbolStillCarriesCarriageReturn()
     {
