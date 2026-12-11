@@ -378,8 +378,9 @@ public sealed class KeyMapperTests
         Assert.Equal("\u001b[65;0;1;0;8;2_", win32Release);
     }
 
-    // The mode Claude Code and Copilot CLI ask for under ConPTY: kitty
-    // disambiguate, modifyOtherKeys level 2 and win32-input-mode at once.
+    // The mode coding-agent CLIs ask for under ConPTY (kitty disambiguate,
+    // modifyOtherKeys level 2 and win32-input-mode at once), and plain
+    // modifyOtherKeys level 2 as xterm-style programs ask for it.
     // Keys with neither Ctrl, Alt nor Meta are text in xterm at every
     // modifyOtherKeys level: encoding them as "CSI 27;1;<rune>~" marks the key
     // handled, so the composed text never arrives (dead keys: '´' then 'e'
@@ -399,7 +400,10 @@ public sealed class KeyMapperTests
     {
         var agentMode = new TerminalInputMode(
             true, false, false, KittyKeyboardFlags.DisambiguateEscapeCodes, 2, true);
+        var modifyOtherKeys = new TerminalInputMode(
+            true, false, false, KittyKeyboardFlags.None, 2, false);
 
+        Assert.Null(KeyMapper.ToVt(key, modifiers, physicalKey, symbol, modifyOtherKeys));
         Assert.Null(KeyMapper.ToVt(key, modifiers, physicalKey, symbol, agentMode));
     }
 
@@ -409,6 +413,7 @@ public sealed class KeyMapperTests
     [Theory]
     [InlineData(KeyModifiers.Alt, "ç", "\u001b[231;3u")]
     [InlineData(KeyModifiers.Alt | KeyModifiers.Shift, "Ç", "\u001b[231;4u")]
+    [InlineData(KeyModifiers.Control, "ç", "\u001b[231;5u")]
     public void KittyUsesLayoutLetterForNonAsciiKeys(
         KeyModifiers modifiers,
         string symbol,
@@ -422,6 +427,31 @@ public sealed class KeyMapperTests
             KeyMapper.ToVt(Key.Oem3, modifiers, PhysicalKey.Semicolon, symbol, agentMode));
     }
 
+    // Kitty's key code must be the same with and without Shift. Only a letter
+    // with case is known unshifted, so a key whose symbol has no case ('«' and
+    // '»' on the Portuguese layout, 'º' and 'ª', German 'ß' and '?') reports its
+    // key position both ways.
+    [Theory]
+    [InlineData(PhysicalKey.Equal, KeyModifiers.Alt, "«", "\u001b[61;3u")]
+    [InlineData(PhysicalKey.Equal, KeyModifiers.Alt | KeyModifiers.Shift, "»", "\u001b[61;4u")]
+    [InlineData(PhysicalKey.Backquote, KeyModifiers.Alt, "º", "\u001b[96;3u")]
+    [InlineData(PhysicalKey.Backquote, KeyModifiers.Alt | KeyModifiers.Shift, "ª", "\u001b[96;4u")]
+    [InlineData(PhysicalKey.Minus, KeyModifiers.Alt, "ß", "\u001b[45;3u")]
+    [InlineData(PhysicalKey.Minus, KeyModifiers.Alt | KeyModifiers.Shift, "?", "\u001b[45;4u")]
+    public void KittyKeyCodeDoesNotChangeWithShift(
+        PhysicalKey physicalKey,
+        KeyModifiers modifiers,
+        string symbol,
+        string expected)
+    {
+        var agentMode = new TerminalInputMode(
+            true, false, false, KittyKeyboardFlags.DisambiguateEscapeCodes, 2, true);
+
+        Assert.Equal(
+            expected,
+            KeyMapper.ToVt(Key.Oem6, modifiers, physicalKey, symbol, agentMode));
+    }
+
     // Windows reports AltGr as Ctrl+Alt. A Ctrl+Alt key that types a character
     // (AltGr+8 is '[' on the Portuguese layout) is that character; a real
     // Ctrl+Alt chord types nothing, so Avalonia gives it no symbol.
@@ -432,6 +462,7 @@ public sealed class KeyMapperTests
     [InlineData(KeyModifiers.Control | KeyModifiers.Alt, "\u001b", true, KeyModifiers.Control | KeyModifiers.Alt)]
     [InlineData(KeyModifiers.Control | KeyModifiers.Alt, "[", false, KeyModifiers.Control | KeyModifiers.Alt)]
     [InlineData(KeyModifiers.Alt, "[", true, KeyModifiers.Alt)]
+    [InlineData(KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Meta, "[", true, KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Meta)]
     public void AltGrTextDropsCtrlAndAlt(
         KeyModifiers modifiers,
         string? symbol,
@@ -459,6 +490,18 @@ public sealed class KeyMapperTests
         Assert.Equal(
             "\u001b[27;3;231~",
             KeyMapper.ToVt(Key.Oem3, KeyModifiers.Alt, PhysicalKey.Semicolon, "ç", modifyOtherKeys));
+    }
+
+    // At level 2 xterm encodes Meta (Super) like Ctrl and Alt.
+    [Fact]
+    public void ModifyOtherKeysLevel2EncodesMetaTextKeys()
+    {
+        var modifyOtherKeys = new TerminalInputMode(
+            true, false, false, KittyKeyboardFlags.None, 2, false);
+
+        Assert.Equal(
+            "\u001b[27;9;101~",
+            KeyMapper.ToVt(Key.E, KeyModifiers.Meta, PhysicalKey.E, "e", modifyOtherKeys));
     }
 
     [Fact]

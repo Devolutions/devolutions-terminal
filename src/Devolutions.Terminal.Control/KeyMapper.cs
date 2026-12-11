@@ -277,7 +277,7 @@ public static class KeyMapper
         var textKey = codepoint == 0;
         if (textKey)
         {
-            codepoint = KittyTextBaseCodepoint(key, modifiers, physicalKey, keySymbol);
+            codepoint = KittyTextBaseCodepoint(key, physicalKey, keySymbol);
         }
 
         if (codepoint == 0)
@@ -528,7 +528,6 @@ public static class KeyMapper
 
     private static int KittyTextBaseCodepoint(
         Key key,
-        KeyModifiers modifiers,
         PhysicalKey physicalKey,
         string? keySymbol)
     {
@@ -542,14 +541,15 @@ public static class KeyMapper
             return '0' + key - Key.D0;
         }
 
-        // A key that types a non-ASCII character in the active layout ("ç" on the
-        // Portuguese layout) reports that character, never the US character at its
-        // position (";"). With Shift only a letter is known unshifted: its lowercase.
-        if (!modifiers.HasFlag(KeyModifiers.Control) &&
-            TrySingleRune(keySymbol, out var layoutRune) &&
+        // A key that types a non-ASCII letter in the active layout ("ç" on the
+        // Portuguese layout) reports that letter, never the US character at its
+        // position (";"), with or without Ctrl. Kitty's key code must not change
+        // with Shift, and only a letter with case is known unshifted (its
+        // lowercase); any other symbol ("«", "º", "ß") keeps its key position.
+        if (TrySingleRune(keySymbol, out var layoutRune) &&
             layoutRune.Value > 0x7F &&
             IsKittyText(layoutRune) &&
-            (!modifiers.HasFlag(KeyModifiers.Shift) || Rune.IsLetter(layoutRune)))
+            Rune.ToUpperInvariant(layoutRune) != Rune.ToLowerInvariant(layoutRune))
         {
             return Rune.ToLowerInvariant(layoutRune).Value;
         }

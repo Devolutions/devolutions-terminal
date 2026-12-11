@@ -135,8 +135,8 @@ public sealed class TermControlActionTests
     [Fact]
     public void DeadKeyComposesUnderModifyOtherKeys()
     {
-        // Portuguese layout, '´' then 'e', in the mode Claude Code and Copilot
-        // CLI ask for: the program must get 'é' once, as text.
+        // Portuguese layout, '´' then 'e', in the mode coding-agent CLIs ask
+        // for: the program must get 'é' once, as text.
         var control = new TermControl();
         var agentMode = new TerminalInputMode(
             true, false, false, KittyKeyboardFlags.DisambiguateEscapeCodes, 2, true);
@@ -155,13 +155,10 @@ public sealed class TermControlActionTests
     [Fact]
     public void AltGrBracketIsTextUnderKitty()
     {
-        if (!OperatingSystem.IsWindows())
-        {
-            return;
-        }
+        SkipUnlessAltGrIsCtrlAlt();
 
-        // Portuguese layout, AltGr+8, in the mode Claude Code and Copilot CLI ask
-        // for: the program must get '[', not Ctrl+Alt+8 (ESC[56;7u).
+        // Portuguese layout, AltGr+8, in the mode coding-agent CLIs ask for: the
+        // program must get '[', not Ctrl+Alt+8 (ESC[56;7u).
         var control = new TermControl();
         var agentMode = new TerminalInputMode(
             true, false, false, KittyKeyboardFlags.DisambiguateEscapeCodes, 2, true);
@@ -169,6 +166,62 @@ public sealed class TermControlActionTests
         Assert.Null(control.ProcessKeyDownInput(
             Key.D8, KeyModifiers.Control | KeyModifiers.Alt, PhysicalKey.Digit8, "[", agentMode));
         Assert.Equal("[", control.ProcessTextInput("[", agentMode));
+    }
+
+    [Fact]
+    public void AltGrUnderReportAllKeysSendsItsCharacter()
+    {
+        SkipUnlessAltGrIsCtrlAlt();
+
+        // With every key an escape code, AltGr+8 is '[' (91), not the '8' key
+        // under it (ESC[56u), and its text is not sent a second time.
+        var control = new TermControl();
+        var allKeys = new TerminalInputMode(
+            true,
+            false,
+            false,
+            KittyKeyboardFlags.DisambiguateEscapeCodes | KittyKeyboardFlags.ReportAllKeysAsEscapeCodes,
+            0,
+            false);
+
+        Assert.Equal(
+            "\u001b[91u",
+            control.ProcessKeyDownInput(
+                Key.D8, KeyModifiers.Control | KeyModifiers.Alt, PhysicalKey.Digit8, "[", allKeys));
+        Assert.Null(control.ProcessTextInput("[", allKeys));
+    }
+
+    [Fact]
+    public void AltGrReleaseMatchesItsPress()
+    {
+        SkipUnlessAltGrIsCtrlAlt();
+
+        // The press of AltGr+8 types '['; its release (which has no symbol) must
+        // be the release of '[' too, never of a Ctrl+Alt+8 that was not pressed.
+        var control = new TermControl();
+        var events = new TerminalInputMode(
+            true,
+            false,
+            false,
+            KittyKeyboardFlags.DisambiguateEscapeCodes | KittyKeyboardFlags.ReportEventTypes,
+            0,
+            false);
+
+        Assert.Null(control.ProcessKeyDownInput(
+            Key.D8, KeyModifiers.Control | KeyModifiers.Alt, PhysicalKey.Digit8, "[", events));
+        Assert.Equal("[", control.ProcessTextInput("[", events));
+        Assert.Equal(
+            "\u001b[91;1:3u",
+            control.ProcessKeyUpInput(
+                Key.D8, KeyModifiers.Control | KeyModifiers.Alt, PhysicalKey.Digit8, null, events));
+    }
+
+    private static void SkipUnlessAltGrIsCtrlAlt()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Skip("Only Windows reports AltGr as Ctrl+Alt.");
+        }
     }
 
     [Fact]
