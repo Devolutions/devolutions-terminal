@@ -89,9 +89,14 @@ public static class KeyMapper
         var alt = modifiers.HasFlag(KeyModifiers.Alt);
         var shift = modifiers.HasFlag(KeyModifiers.Shift);
 
+        // xterm sends a key with neither Ctrl, Alt nor Meta as its text at every
+        // modifyOtherKeys level (Shift is already in the symbol). Encoding it here
+        // would mark the key handled, so a dead key's composed text ('´' then 'e'
+        // is 'é') would never arrive, and every letter would reach the program as
+        // an escape sequence it has to decode.
         if (TrySingleRune(keySymbol, out var textRune) &&
             mode.ModifyOtherKeys > 0 &&
-            (mode.ModifyOtherKeys == 2 || ctrl || alt))
+            (ctrl || alt || (mode.ModifyOtherKeys == 2 && modifiers.HasFlag(KeyModifiers.Meta))))
         {
             return string.Create(
                 CultureInfo.InvariantCulture,
@@ -536,6 +541,19 @@ public static class KeyMapper
             return '0' + key - Key.D0;
         }
 
+        // A key that types a non-ASCII letter in the active layout ("ç" on the
+        // Portuguese layout) reports that letter, never the US character at its
+        // position (";"), with or without Ctrl. Kitty's key code must not change
+        // with Shift, and only a letter with case is known unshifted (its
+        // lowercase); any other symbol ("«", "º", "ß") keeps its key position.
+        if (TrySingleRune(keySymbol, out var layoutRune) &&
+            layoutRune.Value > 0x7F &&
+            IsKittyText(layoutRune) &&
+            Rune.ToUpperInvariant(layoutRune) != Rune.ToLowerInvariant(layoutRune))
+        {
+            return Rune.ToLowerInvariant(layoutRune).Value;
+        }
+
         var physicalCodepoint = physicalKey switch
         {
             >= PhysicalKey.A and <= PhysicalKey.Z => 'a' + physicalKey - PhysicalKey.A,
@@ -755,6 +773,27 @@ public static class KeyMapper
         }
 
         return char.ToLowerInvariant(letter).ToString();
+    }
+
+    // Windows reports AltGr as Ctrl+Alt. A Ctrl+Alt key that types a character
+    // (AltGr+8 is "[" on the Portuguese layout) is that character, not a chord;
+    // a real Ctrl+Alt chord types nothing, so it has no symbol and is kept.
+    public static KeyModifiers NormalizeAltGrModifiers(
+        KeyModifiers modifiers,
+        string? keySymbol,
+        bool altGrIsCtrlAlt)
+    {
+        const KeyModifiers ctrlAlt = KeyModifiers.Control | KeyModifiers.Alt;
+        if (!altGrIsCtrlAlt ||
+            (modifiers & ctrlAlt) != ctrlAlt ||
+            modifiers.HasFlag(KeyModifiers.Meta) ||
+            !TrySingleRune(keySymbol, out var rune) ||
+            !IsKittyText(rune))
+        {
+            return modifiers;
+        }
+
+        return modifiers & ~ctrlAlt;
     }
 
     private static int KittyModifiers(KeyModifiers modifiers) =>

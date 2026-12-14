@@ -68,6 +68,10 @@ public sealed partial class TermControl : Avalonia.Controls.Control
     private readonly List<TerminalScrollMark> _userScrollMarks = [];
     private readonly HashSet<(int Line, TerminalScrollMarkKind Kind)> _clearedScrollMarks = [];
     private readonly HashSet<(Key Key, PhysicalKey PhysicalKey)> _pressedKeys = [];
+
+    // Keys held down as AltGr text, with the character they typed: their release
+    // must be reported as that character too, never as a Ctrl+Alt chord.
+    private readonly Dictionary<(Key Key, PhysicalKey PhysicalKey), string> _altGrTextKeys = [];
     private string? _pendingEncodedTextInput;
     private bool _suppressEncodedKeyTextInput;
     private (Key Key, KeyModifiers Modifiers, PhysicalKey PhysicalKey, TerminalKeyEventType EventType)? _win32KeyAwaitingText;
@@ -159,6 +163,7 @@ public sealed partial class TermControl : Avalonia.Controls.Control
             // KeyUp for keys held while focus leaves goes elsewhere; forget them so
             // the next press isn't reported as an auto-repeat.
             _pressedKeys.Clear();
+            _altGrTextKeys.Clear();
             ClearPendingKeyTextSuppression();
             SendFocusChanged(focused: false);
             if (!_cursorOn)
@@ -2162,18 +2167,29 @@ public sealed partial class TermControl : Avalonia.Controls.Control
             return null;
         }
 
+        var altGrText = _altGrTextKeys.Remove((key, physicalKey), out var altGrSymbol);
         if (!mode.Win32InputMode && !mode.KittyFlags.HasFlag(KittyKeyboardFlags.ReportEventTypes))
         {
             return null;
         }
 
-        var vt = KeyMapper.ToVt(
-            key,
-            modifiers,
-            physicalKey,
-            KeyMapper.NormalizeAltLetterSymbol(key, modifiers, keySymbol),
-            mode,
-            TerminalKeyEventType.Release);
+        // The release of an AltGr key carries no symbol: report it as the
+        // character its press typed, with Ctrl and Alt dropped as they were then.
+        var vt = altGrText && mode.KittyFlags != KittyKeyboardFlags.None
+            ? KeyMapper.ToVt(
+                Key.None,
+                modifiers & ~(KeyModifiers.Control | KeyModifiers.Alt),
+                PhysicalKey.None,
+                altGrSymbol,
+                mode,
+                TerminalKeyEventType.Release)
+            : KeyMapper.ToVt(
+                key,
+                modifiers,
+                physicalKey,
+                KeyMapper.NormalizeAltLetterSymbol(key, modifiers, keySymbol),
+                mode,
+                TerminalKeyEventType.Release);
         if (vt is not null)
         {
             TryWriteInput(vt);
@@ -2271,6 +2287,22 @@ public sealed partial class TermControl : Avalonia.Controls.Control
                            !mode.Win32InputMode;
         keySymbol = KeyMapper.NormalizeOptionAsMetaSymbol(key, modifiers, keySymbol, optionAsMeta);
         keySymbol = KeyMapper.NormalizeAltLetterSymbol(key, modifiers, keySymbol);
+        // Win32 input mode keeps sending AltGr keys as their key record, unchanged;
+        // every other encoding would turn AltGr+8 into Ctrl+Alt+8 instead of "[".
+        var altGrText = false;
+        if (!(mode.Win32InputMode && mode.KittyFlags == KittyKeyboardFlags.None))
+        {
+            var normalized = KeyMapper.NormalizeAltGrModifiers(modifiers, keySymbol, OperatingSystem.IsWindows());
+            altGrText = normalized != modifiers;
+            modifiers = normalized;
+        }
+
+        // Kitty reports an AltGr key as the character it types ('[' is 91), not as
+        // the key under it ('8'): encode it by its symbol alone.
+        var (encodedKey, encodedPhysicalKey) = altGrText && mode.KittyFlags != KittyKeyboardFlags.None
+            ? (Key.None, PhysicalKey.None)
+            : (key, physicalKey);
+
         if (AwaitsTextInWin32Mode(key, modifiers, keySymbol, mode))
         {
             // Win32 input mode: a key that types text is sent when its text arrives
@@ -2290,10 +2322,19 @@ public sealed partial class TermControl : Avalonia.Controls.Control
         var eventType = _pressedKeys.Add((key, physicalKey))
             ? TerminalKeyEventType.Press
             : TerminalKeyEventType.Repeat;
+        if (altGrText)
+        {
+            _altGrTextKeys[(key, physicalKey)] = keySymbol!;
+        }
+        else
+        {
+            _altGrTextKeys.Remove((key, physicalKey));
+        }
+
         var vt = KeyMapper.ToVt(
-            key,
+            encodedKey,
             modifiers,
-            physicalKey,
+            encodedPhysicalKey,
             keySymbol,
             mode,
             eventType);
