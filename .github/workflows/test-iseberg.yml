@@ -42,12 +42,14 @@ concurrency:
 
 jobs:
   test:
-    name: Iseberg on ${{ matrix.os }}
+    name: Iseberg on ${{ matrix.os }} (PowerShell ${{ matrix.powershell }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-24.04, macos-26]
+        # 7.6.x is the LTS baseline; 7.7.x is the newest supported series (.NET 11).
+        powershell: ['7.6.6', '7.7.1']
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -68,7 +70,7 @@ jobs:
 
       - name: Install test-only PowerShell
         shell: pwsh
-        run: ./scripts/Install-IsebergTestPowerShell.ps1
+        run: ./scripts/Install-IsebergTestPowerShell.ps1 -Version ${{ matrix.powershell }}
 
       # A native cache miss downloads Zig and compiles dt-pty-host; keep that out of the test budget.
       - name: Restore native libraries
@@ -85,13 +87,14 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: iseberg-test-diagnostics-${{ matrix.os }}
+          name: iseberg-test-diagnostics-${{ matrix.os }}-pwsh-${{ matrix.powershell }}
           path: artifacts/test-results
           if-no-files-found: ignore
           retention-days: 7
 
       - name: Check terminal-only Windows NativeAOT publishes
-        if: runner.os == 'Windows'
+        # Independent of the PowerShell runtime; run it on one matrix leg only.
+        if: runner.os == 'Windows' && matrix.powershell == '7.6.6'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'

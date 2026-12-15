@@ -281,7 +281,7 @@ self-contained deployment applies at publish time. Engine/workbench tests are
 excluded when the feature is off.
 CI publishes the feature-enabled NativeAOT desktop and verifies its package
 and module signatures. The separate `test-iseberg.yml` workflow tests Iseberg
-on Windows, Linux, and macOS using the pinned PowerShell 7.6.6 runtime. It runs
+on Windows, Linux, and macOS against each pinned PowerShell 7.6.6 and 7.7.1 runtime. It runs
 `scripts/Test-IsebergCore.ps1` to select a fast core from the App, UI, Settings,
 and Settings.Editor projects, and checks terminal-only Windows x64/ARM64
 NativeAOT publishes. The core retains 232 of the 1,110 Iseberg cases in the
@@ -333,8 +333,10 @@ portable runtime under `artifacts/test-powershell`. It does not change the syste
 installation or PATH. Dot-source it to set `DT_ISEBERG_PSHOME` in the caller;
 GitHub Actions sets that variable for subsequent steps automatically.
 Use `-Version 7.4.6` to check the exact compatibility minimum, `-Version 7.4.20`
-for the serviced 7.4 runtime, `-Version 7.5.11` or the default `7.6.6`.
-CI uses the pinned 7.6.6 runtime on Windows, Linux and macOS; older supported
+for the serviced 7.4 runtime, `-Version 7.5.11`, the default `7.6.6`, or
+`-Version 7.7.1` for the newest supported series (.NET 11).
+CI runs the core suite on both the pinned 7.6.6 and 7.7.1 runtimes on Windows,
+Linux and macOS; older supported
 versions can be exercised locally with the installer options above.
 Old runtimes are isolated compatibility-test fixtures,
 not recommended user installations.

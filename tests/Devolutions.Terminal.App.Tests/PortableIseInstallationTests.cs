@@ -22,6 +22,8 @@ public sealed class PortableIseInstallationTests : IDisposable
     [InlineData("7.6.0", "10.0.0", "X64")]
     [InlineData("7.6.6", "10.0.12", "X64")]
     [InlineData("7.6.7", "10.0.12", "Arm64")]
+    [InlineData("7.7.0", "11.0.0", "X64")]
+    [InlineData("7.7.1", "11.0.1", "Arm64")]
     public void SupportedChildDoesNotRequireMatchingParentArchitecture(string version, string runtime, string architecture)
     {
         new PowerShellInstallation(home, version, runtime, architecture).Validate();
@@ -37,7 +39,7 @@ public sealed class PortableIseInstallationTests : IDisposable
     [InlineData("7.4.0")]
     [InlineData("7.4.5")]
     [InlineData("7.4.0-preview.1")]
-    [InlineData("7.7.0")]
+    [InlineData("7.8.0")]
     [InlineData("8.0.0")]
     [InlineData("invalid")]
     public void UnsupportedPowerShellVersionReportsActualVersion(string version)
@@ -55,6 +57,8 @@ public sealed class PortableIseInstallationTests : IDisposable
     [InlineData("7.5.9", "10.0.12", 9)]
     [InlineData("7.6.6", "9.0.9", 10)]
     [InlineData("7.6.6", "11.0.0", 10)]
+    [InlineData("7.7.1", "10.0.12", 11)]
+    [InlineData("7.7.1", "12.0.0", 11)]
     [InlineData("7.4.20", "invalid", 8)]
     public void IncompatibleChildRuntimeReportsRequiredAndActualRuntime(string version, string runtime, int expected)
     {

@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [string]$DestinationRoot = (Join-Path $PSScriptRoot '..\artifacts\test-powershell'),
-    [ValidateSet('7.4.6', '7.4.20', '7.5.11', '7.6.6')]
+    [ValidateSet('7.4.6', '7.4.20', '7.5.11', '7.6.6', '7.7.1')]
     [string]$Version = '7.6.6'
 )
 
@@ -44,6 +44,14 @@ $releases = @{
         'linux-arm64' = '924829e54c983648f6f1419a2dc7f9433c861b2fb5bd57736ff096c24f133729'
         'osx-x64' = 'e325ed9f666894eb39a5ea52800b602da2fb4242bbe9747ceddb39cdc66de805'
         'osx-arm64' = '6df833d094ebac1c1a74340d7b3437f4aaf5e03ce640484a1c4359f3ce8b3db1'
+    }
+    '7.7.1' = @{
+        'win-x64' = '8f4c3878c8da9a5a599c23294fd585ab3c4269a4ec140cf18b7904cdca132a48'
+        'win-arm64' = 'b0717912547d5ec7c1cf02ab61543fe1034ac6d1e91a4bba96d317cab5b9fe42'
+        'linux-x64' = 'a65a8c81e51dbc4d4f492c737b0a0c635444107748bfb470b04819932dde79eb'
+        'linux-arm64' = 'e406d329edfec0a7c14b97acfce69c58365a4c709c8b682f1b4f71c0988d8ea1'
+        'osx-x64' = 'd81d48109194f69b072c2bb518d6adabb5d9b5e7e29df81f1356ab426fb84d90'
+        'osx-arm64' = '3f52dfa9246041c054f5014f43662e0823c25ad4a0e61401c878ad15b7863e27'
     }
 }
 $hashes = $releases[$Version]

@@ -31,7 +31,7 @@ scripts/Test-NetWasm.ps1
 
 Warnings are errors. Keep the default NativeAOT desktop publish green.
 Iseberg is enabled by default; its engine and regression suite require separately
-installed PowerShell 7.4.6+ within 7.4.x, 7.5.x or 7.6.x with its bundled runtime.
+installed PowerShell 7.4.6+ within 7.4.x, 7.5.x, 7.6.x or 7.7.x with its bundled runtime.
 See [Iseberg](docs/iseberg.md) for the
 subprocess/module boundary.
 
